@@ -1,20 +1,25 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
+
+import type { ConnectionState, RemoteKey } from './src/adapters/TvAdapter';
+import { RemoteScreen } from './src/screens/RemoteScreen';
+
+// Bağlantı kodu yazılana kadar sabit. Diğer durumları görmek için status değerini değiştir.
+const connectionState: ConnectionState = { status: 'connected' };
+
+function handleKey(key: RemoteKey) {
+  console.log('Tuş:', key);
+}
 
 export default function App() {
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <RemoteScreen
+        deviceName="Samsung Monitör"
+        connectionState={connectionState}
+        onKey={handleKey}
+      />
+      <StatusBar style="light" />
+    </SafeAreaProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
