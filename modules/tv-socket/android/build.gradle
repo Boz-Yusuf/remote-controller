@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.devyusuf.tvsocket'
+version = '1.0.0'
+
+android {
+  namespace "com.devyusuf.tvsocket"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // OkHttp ayrıca eklenmez, React Native'in kullandığı sürüm buradan gelir.
+  implementation 'com.facebook.react:react-android'
+}

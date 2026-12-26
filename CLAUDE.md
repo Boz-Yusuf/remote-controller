@@ -25,6 +25,8 @@ Yeni bir kütüphane eklemeden önce nedenini açıkla ve onay al.
 - Geliştirme Mac'te yapılır.
 - Ekranlar iPhone simülatöründe denenebilir.
 - Bağlantı, izin, token ve hız **gerçek Android telefonda** denenir. Simülatör veya emülatör sonucu yeterli sayılmaz.
+- Android sanal cihazı gerçek monitöre ulaşabiliyor, ara denemeler orada yapılabilir.
+- Mac'ten veya sanal cihazdan bağlanırken "No route to host" çıkarsa önce macOS Yerel Ağ iznine bakılır (Sistem Ayarları, Gizlilik ve Güvenlik, Yerel Ağ).
 
 Komutlar:
 
@@ -33,6 +35,8 @@ npx expo start         # günlük geliştirme
 npx expo run:ios       # iOS build, native bir şey değişince
 npx expo run:android   # Android build, native bir şey değişince
 ```
+
+Android build için `JAVA_HOME` (Android Studio içindeki `jbr`) ve `ANDROID_HOME` (`~/Library/Android/sdk`) tanımlı olmalıdır.
 
 `npm audit fix --force` çalıştırılmaz, Expo'nun uyumlu paket sürümlerini bozabilir.
 
@@ -51,6 +55,7 @@ type ConnectionError =
   | 'denied'        // kullanıcı TV'de izin vermedi
   | 'timeout'       // izin penceresi veya bağlantı zaman aşımına uğradı
   | 'certificate'   // sertifika kabul edilmedi veya değişti
+  | 'unsupported'   // bu platformda henüz desteklenmiyor
   | 'unknown';
 
 type ConnectionState =
@@ -61,9 +66,12 @@ type ConnectionState =
   | { status: 'error'; reason: ConnectionError };
 
 interface TvAdapter {
+  /** Deneme bitince tamamlanır. Reddedilmez, sonuç `onStateChange` ile bildirilir. */
   connect(): Promise<void>;
   disconnect(): void;
+  /** TV bağlı değilse veya tuş gönderilemezse reddedilir. */
   sendKey(key: RemoteKey): Promise<void>;
+  /** Dinleyici eklenince şimdiki durumla hemen çağrılır. */
   onStateChange(listener: (state: ConnectionState) => void): () => void;
 }
 ```
@@ -125,10 +133,24 @@ type SavedDevice = { id: string; name: string; brand: 'samsung'; ip: string };
 Mac'ten `curl` ve `wscat` ile denendi (Aralık 2026):
 
 - `http://<IP>:8001/api/v2/` cihaz bilgisini JSON olarak döndürüyor. iOS simülatöründe uygulamadan da okundu: `device.id` `uuid:` ile başlıyor, `device.name` HTML kaçışlı geliyor (`&quot;`), `device.type` içinde "Samsung" geçiyor.
+- Aynı cevapta `TokenAuthSupport` true dönüyor, yani monitör token ile bağlantıyı destekliyor.
+- `device.id` uygulamada cihazın kimliği olarak kullanılıyor.
 - `wss://<IP>:8002/api/v2/channels/samsung.remote.control?name=<base64 uygulama adı>` adresine, sertifika doğrulaması kapatılarak bağlanılıyor.
 - Bağlantı onaylanınca `ms.channel.connect` mesajı geliyor, token bu mesajdaki `data.token` alanında.
 - `KEY_VOLUP` komutu sesi artırıyor.
 - Bağlantı sırasında `ms.remote.touchEnable` ve `ms.remote.touchDisable` mesajları da geliyor. Bunlar yok sayılır, hata sayılmaz.
+
+Android sanal cihazından, `modules/tv-socket` ile denendi (Aralık 2026, gerçek telefonda henüz denenmedi):
+
+- Kendinden imzalı sertifikayla bağlanılıyor. Yanlış parmak izi, monitöre istek gitmeden reddediliyor.
+- Soket yaklaşık 0,5 saniyede, izin verilmeden önce açılıyor. `ms.channel.connect` ancak onaydan sonra geliyor.
+- `KEY_VOLUP` uygulamadan gönderilince monitörün sesi artıyor.
+- Monitör ping'e cevap veriyor, 10 saniyelik ping aralığıyla bağlantı en az 3 dakika açık kaldı.
+- `KEY_VOLDOWN` ve `KEY_MUTE` çalışıyor.
+- Kayıtlı token'la izin penceresi çıkmadan bağlanılıyor. Bir ölçümde 2 saniye sürdü, bunun yaklaşık 1,5 saniyesi soket açıldıktan sonra monitörün cevabını beklemekle geçti. 1 saniye hedefi gerçek telefonda ölçülecek.
+- Geçersiz token'da monitör hata mesajı göndermiyor, izin penceresini yeniden açıyor.
+- Pencereye dokunulmazsa monitör yaklaşık 30 saniye sonra `ms.channel.timeOut` gönderiyor.
+- Reddedilince `ms.channel.unauthorized` geliyor ve monitör uygulamayı engelliyor: sonraki denemelerde pencere çıkmadan hemen `ms.channel.unauthorized` dönüyor.
 
 ### Bağlantı kuralları
 
@@ -154,13 +176,11 @@ Mac'ten `curl` ve `wscat` ile denendi (Aralık 2026):
 
 Topluluk bilgisine dayanır, gerçek cihazda denenmelidir.
 
-- Token'la bağlanınca izin penceresinin tekrar çıkmaması
-- İzin reddedilince `ms.channel.unauthorized`, süre dolunca `ms.channel.timeOut` mesajının gelmesi
-- Diğer tuş kodları: `KEY_VOLDOWN`, `KEY_MUTE`, `KEY_POWER`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`
+- Diğer tuş kodları: `KEY_POWER`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`
 
 ### Bilinen riskler
 
-- **Sertifika:** 8002 portu kendinden imzalı sertifika kullanır. React Native'in yerleşik WebSocket'i bunu büyük ihtimalle reddeder. Plan: OkHttp kullanan küçük bir Kotlin Expo modülü. İlk bağlantıda sertifikanın parmak izi kaydedilir, sonra yalnızca o sertifika kabul edilir. İstisna yalnızca kullanıcının eklediği yerel cihaza uygulanır, tüm uygulamada doğrulama kapatılmaz.
+- **Sertifika:** 8002 portu kendinden imzalı sertifika kullanır. React Native'in yerleşik WebSocket'i bunu büyük ihtimalle reddeder. Bu yüzden OkHttp kullanan küçük bir Kotlin Expo modülü (`modules/tv-socket`) yazıldı. İlk bağlantıda sertifikanın parmak izi kaydedilir, sonra yalnızca o sertifika kabul edilir. İstisna yalnızca kullanıcının eklediği yerel cihaza uygulanır, tüm uygulamada doğrulama kapatılmaz.
 - **Şifresiz trafik:** Android varsayılan olarak `http://` ve `ws://` isteklerini engelleyebilir. Yapılandırma gerekebilir.
 - **Yerel ağ izni:** Yeni Android sürümleri yerel ağa erişim için ayrı izin isteyebilir. Hedef SDK seçilirken güncel belgelerden kontrol edilir.
 - **Açma:** Cihaz tamamen kapalıyken WebSocket çalışmayabilir. Açmak için Wake-on-LAN gerekebilir.

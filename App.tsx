@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { startAdapterTest } from './src/adapters/devAdapterTest';
 import type { ConnectionState, RemoteKey } from './src/adapters/TvAdapter';
 import { AddDeviceScreen } from './src/screens/AddDeviceScreen';
 import { RemoteScreen } from './src/screens/RemoteScreen';
@@ -27,6 +28,11 @@ export default function App() {
       .catch((cause) => console.error('Kayıtlı cihaz okunamadı:', cause))
       .finally(() => setLoading(false));
   }, []);
+
+  // GEÇİCİ: adaptör denemesi, ekranlar gerçek akışa bağlanınca silinir.
+  useEffect(() => {
+    if (__DEV__ && device) return startAdapterTest(device);
+  }, [device]);
 
   const closeAddDevice = useCallback(() => setEditingDevice(false), []);
 

@@ -1,0 +1,77 @@
+import { NativeModule, requireOptionalNativeModule } from 'expo';
+
+export type TvSocketCloseReason =
+  | 'closed'        // TV bağlantıyı kapattı
+  | 'lost'          // açık bağlantı koptu
+  | 'unreachable'   // bağlantı kurulamadı
+  | 'certificate'   // sertifika beklenen parmak iziyle uyuşmadı
+  | 'unknown';
+
+type TvSocketEvents = {
+  onOpen(event: { id: number; fingerprint: string }): void;
+  onMessage(event: { id: number; text: string }): void;
+  onClose(event: { id: number; reason: TvSocketCloseReason; cause: string | null }): void;
+};
+
+declare class TvSocketModule extends NativeModule<TvSocketEvents> {
+  connect(url: string, fingerprint: string | null): number;
+  send(id: number, text: string): boolean;
+  close(id: number): void;
+}
+
+// iOS sürümü henüz yok, orada null döner.
+const nativeModule = requireOptionalNativeModule<TvSocketModule>('TvSocket');
+
+export const isTvSocketSupported = nativeModule !== null;
+
+export type TvSocketOptions = {
+  /** `wss://` ile başlar. Token içerebilir, loglanmaz. */
+  url: string;
+  /** Kayıtlı sertifika parmak izi. null ise sertifika kabul edilir ve `onOpen` ile bildirilir. */
+  fingerprint: string | null;
+  onOpen: (fingerprint: string) => void;
+  onMessage: (text: string) => void;
+  /** En fazla bir kez çağrılır. `cause` yalnızca hata sınıfının adıdır, loglanabilir. */
+  onClose: (reason: TvSocketCloseReason, cause: string | null) => void;
+};
+
+export type TvSocket = {
+  /** Mesaj gönderim sırasına alındıysa true döner. */
+  send: (text: string) => boolean;
+  /** Bundan sonra hiçbir olay bildirilmez. */
+  close: () => void;
+};
+
+/** Desteklenmeyen platformda hata fırlatır, önce `isTvSocketSupported` kontrol edilir. */
+export function openTvSocket(options: TvSocketOptions): TvSocket {
+  if (!nativeModule) throw new Error('TvSocket bu platformda yok');
+  const native = nativeModule;
+
+  // Olaylar JS'e sırayla gelir, bu yüzden connect() dönmeden hiçbiri işlenmez.
+  const id = native.connect(options.url, options.fingerprint);
+  const subscriptions = [
+    native.addListener('onOpen', (event) => {
+      if (event.id === id) options.onOpen(event.fingerprint);
+    }),
+    native.addListener('onMessage', (event) => {
+      if (event.id === id) options.onMessage(event.text);
+    }),
+    native.addListener('onClose', (event) => {
+      if (event.id !== id) return;
+      unsubscribe();
+      options.onClose(event.reason, event.cause);
+    }),
+  ];
+
+  function unsubscribe() {
+    subscriptions.forEach((subscription) => subscription.remove());
+  }
+
+  return {
+    send: (text) => native.send(id, text),
+    close: () => {
+      unsubscribe();
+      native.close(id);
+    },
+  };
+}

@@ -1,0 +1,248 @@
+import {
+  isTvSocketSupported,
+  openTvSocket,
+  type TvSocket,
+  type TvSocketCloseReason,
+} from '../../../modules/tv-socket';
+import {
+  loadCredentials,
+  storeCredentials,
+  type DeviceCredentials,
+} from '../../storage/deviceCredentials';
+import type { SavedDevice } from '../../storage/savedDevice';
+import { checkLocalIp } from '../../utils/localIp';
+import type { ConnectionError, ConnectionState, RemoteKey, TvAdapter } from '../TvAdapter';
+import { createKeyMessage, keyCodes, parseMessage } from './messages';
+
+const CONTROL_PORT = 8002;
+/** TV'nin izin penceresinde görünür. Değişirse TV yeniden izin ister. */
+const APP_NAME = 'Kumanda';
+/** TV kendi zaman aşımını bildirmezse beklemeyi bu süre bitirir. */
+const APPROVAL_TIMEOUT_MS = 60_000;
+/**
+ * Token geçerliyken TV'nin cevabı ölçümde yaklaşık 1,5 saniye sürdü. Geçersiz token'da ise TV hata
+ * göndermeden izin penceresini açıyor. Bu süre dolunca pencere çıkmış sayılır.
+ */
+const TOKEN_GRACE_MS = 3000;
+
+type OpenResult =
+  | { status: 'ready'; socket: TvSocket; credentials: DeviceCredentials }
+  /** TV, kullanıcıya sormadan token'ı geri çevirdi. */
+  | { status: 'tokenRejected' }
+  | { status: 'error'; reason: ConnectionError }
+  | { status: 'cancelled' };
+
+export class SamsungAdapter implements TvAdapter {
+  private state: ConnectionState = { status: 'disconnected' };
+  private readonly listeners = new Set<(state: ConnectionState) => void>();
+  private socket: TvSocket | null = null;
+  private attempt: Promise<void> | null = null;
+  /** Süren denemeyi iptal eder. */
+  private cancelAttempt: (() => void) | null = null;
+
+  constructor(private readonly device: Pick<SavedDevice, 'id' | 'ip'>) {}
+
+  connect(): Promise<void> {
+    if (this.state.status === 'connected') return Promise.resolve();
+    if (this.attempt) return this.attempt;
+
+    const controller = new AbortController();
+    this.cancelAttempt = () => controller.abort();
+
+    const attempt = this.runAttempt(controller.signal)
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        console.error('Samsung bağlantısı: beklenmeyen hata', errorName(cause));
+        this.setState({ status: 'error', reason: 'unknown' });
+      })
+      .finally(() => {
+        // İptal edilip yeniden başlatıldıysa yeni denemenin kaydı silinmez.
+        if (this.attempt === attempt) {
+          this.attempt = null;
+          this.cancelAttempt = null;
+        }
+      });
+    this.attempt = attempt;
+    return attempt;
+  }
+
+  disconnect(): void {
+    this.cancelAttempt?.();
+    this.cancelAttempt = null;
+    this.attempt = null;
+    this.socket?.close();
+    this.socket = null;
+    this.setState({ status: 'disconnected' });
+  }
+
+  async sendKey(key: RemoteKey): Promise<void> {
+    const keyCode = keyCodes[key];
+    if (!keyCode) throw new Error(`Tuş henüz desteklenmiyor: ${key}`);
+    if (this.state.status !== 'connected' || !this.socket) throw new Error('TV bağlı değil');
+    if (!this.socket.send(createKeyMessage(keyCode))) throw new Error('Tuş gönderilemedi');
+  }
+
+  onStateChange(listener: (state: ConnectionState) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.state);
+    return () => this.listeners.delete(listener);
+  }
+
+  private async runAttempt(signal: AbortSignal): Promise<void> {
+    this.setState({ status: 'connecting' });
+
+    if (!isTvSocketSupported) {
+      this.setState({ status: 'error', reason: 'unsupported' });
+      return;
+    }
+    // Kendinden imzalı sertifika yalnızca yerel ağdaki cihaz için kabul edilir.
+    if (checkLocalIp(this.device.ip) !== 'valid') throw new Error('Adres yerel ağda değil');
+
+    const saved = await loadCredentials(this.device.id);
+    if (signal.aborted) return;
+
+    let result = await this.open(saved, signal);
+    if (result.status === 'tokenRejected') {
+      console.warn('Samsung bağlantısı: token geçersiz, yeniden izin isteniyor');
+      // Parmak izi korunur: token değişse de cihaz aynı cihaz olmalıdır.
+      result = await this.open(saved && { ...saved, token: null }, signal);
+    }
+
+    if (signal.aborted) {
+      if (result.status === 'ready') result.socket.close();
+      return;
+    }
+
+    switch (result.status) {
+      case 'ready':
+        this.socket = result.socket;
+        this.setState({ status: 'connected' });
+        await this.saveCredentials(saved, result.credentials);
+        return;
+      case 'error':
+        console.warn('Samsung bağlantısı kurulamadı:', result.reason);
+        this.setState({ status: 'error', reason: result.reason });
+    }
+  }
+
+  /** Soketi açar ve TV kanalı onaylayana kadar bekler. Hazır değilse soketi kapatır. */
+  private open(saved: DeviceCredentials | null, signal: AbortSignal): Promise<OpenResult> {
+    return new Promise((resolve) => {
+      if (signal.aborted) {
+        resolve({ status: 'cancelled' });
+        return;
+      }
+
+      const token = saved?.token ?? null;
+      let fingerprint: string | null = null;
+      let awaitingApproval = false;
+      let settled = false;
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      let approvalTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const settle = (result: OpenResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(graceTimer);
+        clearTimeout(approvalTimer);
+        signal.removeEventListener('abort', cancel);
+        if (result.status !== 'ready') socket.close();
+        resolve(result);
+      };
+      const fail = (reason: ConnectionError) => settle({ status: 'error', reason });
+      const cancel = () => settle({ status: 'cancelled' });
+
+      const showApproval = () => {
+        awaitingApproval = true;
+        this.setState({ status: 'awaitingApproval' });
+      };
+
+      const socket = openTvSocket({
+        url: channelUrl(this.device.ip, token),
+        fingerprint: saved?.fingerprint ?? null,
+
+        onOpen: (openedFingerprint) => {
+          fingerprint = openedFingerprint;
+          approvalTimer = setTimeout(() => fail('timeout'), APPROVAL_TIMEOUT_MS);
+          if (token) graceTimer = setTimeout(showApproval, TOKEN_GRACE_MS);
+          else showApproval();
+        },
+
+        onMessage: (text) => {
+          // Hazır olduktan sonraki mesajlar bağlantıyı etkilemez, tuşlara cevap da beklenmez.
+          if (settled || !fingerprint) return;
+
+          const message = parseMessage(text);
+          switch (message.type) {
+            case 'ready':
+              settle({
+                status: 'ready',
+                socket,
+                credentials: { fingerprint, token: message.token ?? token },
+              });
+              break;
+            case 'denied':
+              if (token && !awaitingApproval) settle({ status: 'tokenRejected' });
+              else fail('denied');
+              break;
+            case 'timeout':
+              fail('timeout');
+              break;
+            case 'other':
+              console.log('Samsung mesajı:', message.event);
+          }
+        },
+
+        onClose: (reason, cause) => {
+          console.warn('Samsung soketi kapandı:', reason, cause ?? '');
+          if (settled) this.handleConnectionLost(socket);
+          else if (reason === 'closed' && token && !awaitingApproval) {
+            settle({ status: 'tokenRejected' });
+          } else fail(connectionErrors[reason]);
+        },
+      });
+
+      signal.addEventListener('abort', cancel);
+    });
+  }
+
+  private handleConnectionLost(socket: TvSocket) {
+    if (this.socket !== socket) return;
+    this.socket = null;
+    this.setState({ status: 'disconnected' });
+  }
+
+  private async saveCredentials(saved: DeviceCredentials | null, next: DeviceCredentials) {
+    if (saved?.token === next.token && saved.fingerprint === next.fingerprint) return;
+    try {
+      await storeCredentials(this.device.id, next);
+    } catch (cause) {
+      // Bağlantı kullanılabilir, yalnızca sonraki açılışta yeniden izin istenir.
+      console.error('İzin kaydedilemedi:', errorName(cause));
+    }
+  }
+
+  private setState(state: ConnectionState) {
+    this.state = state;
+    this.listeners.forEach((listener) => listener(state));
+  }
+}
+
+const connectionErrors: Record<TvSocketCloseReason, ConnectionError> = {
+  unreachable: 'unreachable',
+  lost: 'unreachable',
+  certificate: 'certificate',
+  closed: 'unknown',
+  unknown: 'unknown',
+};
+
+/** Token içerebilir, loglanmaz. */
+function channelUrl(ip: string, token: string | null): string {
+  const url = `wss://${ip}:${CONTROL_PORT}/api/v2/channels/samsung.remote.control?name=${btoa(APP_NAME)}`;
+  return token ? `${url}&token=${encodeURIComponent(token)}` : url;
+}
+
+/** Hata metni adres veya token içerebilir, bu yüzden yalnızca adı loglanır. */
+function errorName(cause: unknown): string {
+  return cause instanceof Error ? cause.name : typeof cause;
+}
