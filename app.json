@@ -8,7 +8,10 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.dev-yusuf.remote-controller-app"
+      "bundleIdentifier": "com.dev-yusuf.remote-controller-app",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Aynı Wi-Fi ağındaki TV'ni bulmak ve kumanda etmek için kullanılır."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -23,6 +26,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/withCleartextTraffic",
       [
         "expo-font",
         {
@@ -31,6 +35,10 @@
               {
                 "fontFamily": "Manrope",
                 "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/manrope/500Medium/Manrope_500Medium.ttf",
+                    "weight": 500
+                  },
                   {
                     "path": "./node_modules/@expo-google-fonts/manrope/600SemiBold/Manrope_600SemiBold.ttf",
                     "weight": 600
@@ -49,6 +57,7 @@
           },
           "ios": {
             "fonts": [
+              "./node_modules/@expo-google-fonts/manrope/500Medium/Manrope_500Medium.ttf",
               "./node_modules/@expo-google-fonts/manrope/600SemiBold/Manrope_600SemiBold.ttf",
               "./node_modules/@expo-google-fonts/manrope/700Bold/Manrope_700Bold.ttf",
               "./node_modules/@expo-google-fonts/manrope/800ExtraBold/Manrope_800ExtraBold.ttf"

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Cihaz ekle</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#FFB454}a:hover{color:#FFC87F}
+button,input{font:inherit;color:inherit;border:0;-webkit-tap-highlight-color:transparent}
+button{padding:0;cursor:pointer}
+button:active,a:active{filter:brightness(1.3)}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #FFB454;outline-offset:3px}
+input::placeholder{color:#959DA6;opacity:1}
+@keyframes don{to{transform:rotate(360deg)}}
+.don{animation:don 1.1s linear infinite}
+@media (prefers-reduced-motion: reduce){.don{animation:none}}
+</style>
+</head>
+<body>
+<!--
+  Aynı ekranın üç hali, soldan sağa:
+  1. Boş form   2. Geçersiz adres hatası   3. TV'de izin bekleniyor
+-->
+<main style="display: flex; gap: 40px; padding: 40px; background: #5B6067; width: max-content">
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding: 60px 24px 40px; background: #131518; color: #EEF0F2; font-family: Manrope, system-ui, sans-serif; display: flex; flex-direction: column; gap: 28px">
+
+<header style="display: flex; align-items: center; gap: 16px">
+<a href="#" aria-label="Geri" style="width: 52px; height: 52px; flex: none; border-radius: 50%; background: #24282D; color: #EEF0F2; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg>
+</a>
+<h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 700">Cihaz ekle</h1>
+</header>
+
+<div style="display: flex; flex-direction: column; gap: 28px">
+<p style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; color: #B9C0C7">TV'n açık ve telefonunla aynı Wi-Fi ağında olsun.</p>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<label for="ip" style="font-size: 15px; line-height: 20px; font-weight: 700">IP adresi</label>
+<input id="ip" type="text" inputmode="decimal" autocomplete="off" placeholder="192.168.1.20" aria-describedby="ip-hata" style="box-sizing: border-box; width: 100%; height: 64px; padding: 0 20px; border-radius: 20px; background: #24282D; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums">
+<p id="ip-hata" role="alert" style="margin: 0; min-height: 22px; font-size: 15px; line-height: 22px; font-weight: 600; color: #FF9B87"></p>
+</div>
+<button type="button" style="height: 64px; border-radius: 24px; background: #FFB454; color: #1D1303; font-size: 18px; font-weight: 800">Bağlan</button>
+</div>
+<section style="margin-top: auto; padding: 22px; border-radius: 24px; background: #1C1F23; display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 700">IP adresini nerede bulurum?</h2>
+<p style="margin: 0; font-size: 15px; line-height: 23px; font-weight: 500; color: #B9C0C7">Samsung TV ve monitörlerde: Ayarlar, Tüm Ayarlar, Bağlantı, Ağ, Ağ Durumu, IP Ayarları.</p>
+</section>
+</div>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding: 60px 24px 40px; background: #131518; color: #EEF0F2; font-family: Manrope, system-ui, sans-serif; display: flex; flex-direction: column; gap: 28px">
+
+<header style="display: flex; align-items: center; gap: 16px">
+<a href="#" aria-label="Geri" style="width: 52px; height: 52px; flex: none; border-radius: 50%; background: #24282D; color: #EEF0F2; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg>
+</a>
+<h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 700">Cihaz ekle</h1>
+</header>
+
+<div style="display: flex; flex-direction: column; gap: 28px">
+<p style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; color: #B9C0C7">TV'n açık ve telefonunla aynı Wi-Fi ağında olsun.</p>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<label for="ip2" style="font-size: 15px; line-height: 20px; font-weight: 700">IP adresi</label>
+<input id="ip2" value="8.8.8.8" type="text" inputmode="decimal" autocomplete="off" placeholder="192.168.1.20" aria-describedby="ip2-hata" style="box-sizing: border-box; width: 100%; height: 64px; padding: 0 20px; border-radius: 20px; background: #24282D; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums">
+<p id="ip2-hata" role="alert" style="margin: 0; min-height: 22px; font-size: 15px; line-height: 22px; font-weight: 600; color: #FF9B87">Bu bir ev ağı adresi değil.</p>
+</div>
+<button type="button" style="height: 64px; border-radius: 24px; background: #FFB454; color: #1D1303; font-size: 18px; font-weight: 800">Bağlan</button>
+</div>
+<section style="margin-top: auto; padding: 22px; border-radius: 24px; background: #1C1F23; display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 700">IP adresini nerede bulurum?</h2>
+<p style="margin: 0; font-size: 15px; line-height: 23px; font-weight: 500; color: #B9C0C7">Samsung TV ve monitörlerde: Ayarlar, Tüm Ayarlar, Bağlantı, Ağ, Ağ Durumu, IP Ayarları.</p>
+</section>
+</div>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding: 60px 24px 40px; background: #131518; color: #EEF0F2; font-family: Manrope, system-ui, sans-serif; display: flex; flex-direction: column; gap: 28px">
+
+<header style="display: flex; align-items: center; gap: 16px">
+<a href="#" aria-label="Geri" style="width: 52px; height: 52px; flex: none; border-radius: 50%; background: #24282D; color: #EEF0F2; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg>
+</a>
+<h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 700">Cihaz ekle</h1>
+</header>
+
+<div role="status" style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; text-align: center">
+<svg aria-hidden="true" width="132" height="108" viewBox="0 0 132 108" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="124" height="78" rx="12" fill="#24282D"></rect><path d="M44 104h44M66 82v22" stroke="#4A5159" stroke-width="6"></path><path d="M48 43l12 12 24-24" stroke="#FFB454" stroke-width="7"></path></svg>
+<h2 style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 700">TV'nde izin ver</h2>
+<p style="margin: 0; max-width: 290px; font-size: 16px; line-height: 25px; font-weight: 500; color: #B9C0C7">Ekranda çıkan pencerede kumandanla "İzin Ver"i seç. Bunu yalnızca bir kez yapacaksın.</p>
+</div>
+<button type="button" style="height: 64px; border-radius: 24px; background: #24282D; font-size: 17px; font-weight: 700">Vazgeç</button>
+</div>
+</main>
+</body>
+</html>

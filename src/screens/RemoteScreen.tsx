@@ -1,16 +1,17 @@
 import { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaFrame, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { ConnectionState, RemoteKey } from '../adapters/TvAdapter';
 import { Icon, type IconName } from '../components/Icon';
 import { RemoteButton } from '../components/RemoteButton';
+import { DESIGN_WIDTH, MAX_FONT_SCALE, useScreenLayout } from '../components/useScreenLayout';
 import { colors, fontFamily } from '../theme';
 
 type RemoteScreenProps = {
   deviceName: string;
   connectionState: ConnectionState;
   onKey: (key: RemoteKey) => void;
+  onPressDevice: () => void;
 };
 
 const statusViews: Record<ConnectionState['status'], { text: string; color: string }> = {
@@ -27,24 +28,16 @@ const shortcuts: { key: RemoteKey; icon: IconName; label: string }[] = [
   { key: 'mute', icon: 'mute', label: 'Sessiz' },
 ];
 
-const DESIGN_WIDTH = 390;
 // Dört bölümün toplam yüksekliği (60 + 312 + 84 + 116) ve aralarında en az 20'şer boşluk.
 const MIN_CONTENT_HEIGHT = 572 + 3 * 20;
-const MAX_SCALE = 1.25;
-// Sistem yazı boyutu büyütüldüğünde yazıların tuşlardan taşmaması için üst sınır.
-const MAX_FONT_SCALE = 1.2;
 
-export function RemoteScreen({ deviceName, connectionState, onKey }: RemoteScreenProps) {
-  const insets = useSafeAreaInsets();
-  const frame = useSafeAreaFrame();
-
-  const paddingTop = insets.top + 12;
-  const paddingBottom = Math.max(insets.bottom + 6, 24);
-  const scale = Math.min(
-    (frame.width - insets.left - insets.right) / DESIGN_WIDTH,
-    (frame.height - paddingTop - paddingBottom) / MIN_CONTENT_HEIGHT,
-    MAX_SCALE,
-  );
+export function RemoteScreen({
+  deviceName,
+  connectionState,
+  onKey,
+  onPressDevice,
+}: RemoteScreenProps) {
+  const { paddingTop, paddingBottom, scale } = useScreenLayout(MIN_CONTENT_HEIGHT);
   const styles = useMemo(() => createStyles(scale), [scale]);
 
   const status = statusViews[connectionState.status];
@@ -57,14 +50,22 @@ export function RemoteScreen({ deviceName, connectionState, onKey }: RemoteScree
       <View style={styles.content}>
         <View style={styles.header}>
           <View style={styles.headerText}>
-            <Text
-              accessibilityRole="header"
-              maxFontSizeMultiplier={MAX_FONT_SCALE}
-              numberOfLines={1}
-              style={styles.title}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={deviceName}
+              accessibilityHint="Cihazın IP adresini değiştirir"
+              hitSlop={{ top: 12, bottom: 8, left: 12, right: 12 }}
+              onPress={onPressDevice}
+              style={({ pressed }) => [styles.device, pressed && styles.devicePressed]}
             >
-              {deviceName}
-            </Text>
+              <Text
+                maxFontSizeMultiplier={MAX_FONT_SCALE}
+                numberOfLines={1}
+                style={styles.title}
+              >
+                {deviceName}
+              </Text>
+            </Pressable>
             <View style={styles.status}>
               <View style={[styles.statusDot, { backgroundColor: status.color }]} />
               <Text
@@ -196,6 +197,12 @@ function createStyles(scale: number) {
     headerText: {
       flex: 1,
       gap: s(6),
+    },
+    device: {
+      alignSelf: 'flex-start',
+    },
+    devicePressed: {
+      opacity: 0.6,
     },
     title: {
       color: colors.text,

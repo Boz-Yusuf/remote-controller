@@ -80,11 +80,43 @@ src/
   storage/            # kayıtlı cihazlar ve token'lar
 ```
 
+Uygulama kodu `src/` altında, tasarım kaynakları `docs/design/` altındadır.
+
 Kurallar:
 
 - Markaya özel kod (tuş kodları, mesaj formatı, port) yalnızca kendi adaptör klasöründe durur.
 - Arayüzde `if (brand === 'samsung')` gibi kontroller yazılmaz.
 - Yeni marka eklemek, yeni bir adaptör yazmak demektir. Mevcut ekranlar değişmemelidir.
+
+## Ekranlar ve akış
+
+- **Ana ekran kumandadır** (`RemoteScreen`). Kayıtlı cihaz varsa uygulama son kullanılan cihazın kumandasıyla açılır.
+- **Cihaz ekle** (`AddDeviceScreen`) kayıtlı cihaz yoksa ilk açılan ekrandır. İlk açılışta geri düğmesi görünmez.
+- Şimdilik cihaz yalnızca IP yazarak eklenir. Otomatik bulma gelince aynı ekranda bulunan cihazlar listelenir, IP girişi "TV'm listede yok" altında yedek yol olarak kalır.
+- İki ekleme yolu da aynı bağlantı akışını kullanır: bağlan, TV'de izin bekle, cihazı kaydet, kumandayı aç.
+- Birden fazla cihaz desteği gelince cihaz, kumandanın üstündeki ada dokununca alttan açılan panelden değiştirilir. Ayrı bir "Cihazlarım" ana ekranı yapılmaz.
+- Bağlantı yokken kumanda tuşları soluk ve pasiftir. Sahte "Bağlı" durumu gösterilmez.
+- Ses seviyesi sayı olarak gösterilmez, monitörün bu bilgiyi gönderdiği doğrulanmadı.
+
+### Tasarım kaynakları
+
+`docs/design/` altındaki PNG dosyaları hedef görünümü, HTML dosyaları renk, ölçü ve ikon değerlerini verir. HTML uygulamaya kopyalanmaz, WebView kullanılmaz, ekranlar native bileşenlerle yazılır.
+
+- `remote-controller-design.html` ve `remove-controller-design.png`: kumanda ekranı
+- `add-device-screen.html` ve `add-device-screen.png`: cihaz ekle ekranının üç hali (form, hatalı adres, TV'de izin bekleniyor)
+
+## Kayıtlı cihazlar
+
+```ts
+type SavedDevice = { id: string; name: string; brand: 'samsung'; ip: string };
+```
+
+- Cihaz kaydı normal uygulama deposunda durur. Şimdilik tek kayıt tutulur.
+- Token bu kayda konmaz, güvenli depolamada (`expo-secure-store`) tutulur.
+- Cihaz IP ile değil, değişmeyen kimliğiyle tanınır, çünkü IP değişebilir. Samsung'da kimlik `/api/v2/` cevabındaki `device.id` alanından alınır. Monitör yeniden başlayınca aynı kaldığı henüz doğrulanmadı.
+- Token geçersizse uygulama takılıp kalmaz, yeniden izin ister.
+- Cihaz silinince token'ı da silinir.
+- Veriler yalnızca telefonda durur, sunucuya gönderilmez.
 
 ## Samsung (Tizen) notları
 
@@ -92,7 +124,7 @@ Kurallar:
 
 Mac'ten `curl` ve `wscat` ile denendi (Aralık 2026):
 
-- `http://<IP>:8001/api/v2/` cihaz bilgisini JSON olarak döndürüyor.
+- `http://<IP>:8001/api/v2/` cihaz bilgisini JSON olarak döndürüyor. iOS simülatöründe uygulamadan da okundu: `device.id` `uuid:` ile başlıyor, `device.name` HTML kaçışlı geliyor (`&quot;`), `device.type` içinde "Samsung" geçiyor.
 - `wss://<IP>:8002/api/v2/channels/samsung.remote.control?name=<base64 uygulama adı>` adresine, sertifika doğrulaması kapatılarak bağlanılıyor.
 - Bağlantı onaylanınca `ms.channel.connect` mesajı geliyor, token bu mesajdaki `data.token` alanında.
 - `KEY_VOLUP` komutu sesi artırıyor.
@@ -100,7 +132,7 @@ Mac'ten `curl` ve `wscat` ile denendi (Aralık 2026):
 
 ### Bağlantı kuralları
 
-- İlk bağlantıda token gönderilmez. Alınan token saklanır, sonraki bağlantılarda adrese `&token=<token>` olarak eklenir.
+- İlk bağlantıda token gönderilmez. Alınan token güvenli depolamada saklanır, sonraki bağlantılarda adrese `&token=<token>` olarak eklenir.
 - **`ms.channel.connect` gelmeden tuş komutu gönderilmez.** Soketin açılması bağlantının hazır olduğu anlamına gelmez.
 - Tuş mesajı:
 
@@ -145,12 +177,13 @@ Topluluk bilgisine dayanır, gerçek cihazda denenmelidir.
 ### Aşama 1: İskelet (şu anki aşama)
 
 - [ ] Expo projesi ve development build Android telefonda çalışıyor
-- [ ] IP adresi elle giriliyor
+- [x] Kumanda ekranı görsel olarak hazır (tuşlar henüz komut göndermiyor)
+- [ ] Cihaz ekle ekranı: IP elle giriliyor ve cihaz kaydediliyor
 - [ ] Monitöre bağlanılıyor ve izin penceresi onaylanıyor
 - [ ] Token kaydediliyor, ikinci bağlantıda tekrar izin istenmiyor
 - [ ] Ses açma tuşu çalışıyor
 
-Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara ve tasarıma geçilmez.
+Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara geçilmez. Kumanda ve cihaz ekle ekranlarının görsel olarak önden yapılması bilinçli bir istisnadır, başka ekran eklenmez.
 
 ### Aşama 2: Kullanılabilir kumanda
 
@@ -158,6 +191,8 @@ Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara ve 
 - [ ] Tüm temel tuşlar
 - [ ] Anlaşılır hata mesajları
 - [ ] Ağdaki cihazları otomatik bulma (SSDP / mDNS)
+- [ ] Cihaz ekle ekranında bulunan cihazlar listesi, IP girişi "TV'm listede yok" altında
+- [ ] Birden fazla kayıtlı cihaz ve cihaz seçim paneli
 
 ### Aşama 3: Diğer markalar
 
