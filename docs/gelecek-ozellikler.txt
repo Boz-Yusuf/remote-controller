@@ -1,0 +1,9 @@
+GELECEKTE EKLENECEK ÖZELLİKLER
+
+- Sessiz tuşunun yazısı TV'nin gerçek durumuna göre değişsin (Aşama 2).
+  - TV sessiz durumunu bildiriyorsa özellik aktif olur: ses açıkken "Sessiz", ses kapalıyken "Sesi aç" yazar.
+  - TV bildirmiyorsa veya cevap vermiyorsa şimdiki gibi çalışır: tuşta hep "Sessiz" yazar.
+  - Durum hiçbir zaman tahmin edilmez. Her adaptör bu bilgiyi verebiliyorsa bildirir, ekran markayı bilmez.
+  - Samsung notu: Monitör sessiz durumunu ve ses seviyesini UPnP RenderingControl ile bildiriyor
+    (port 9197, GetMute ve GetVolume, izin istemiyor). Değerin kumandayla yapılan değişiklikleri
+    izlediği henüz doğrulanmadı.

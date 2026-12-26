@@ -52,3 +52,6 @@ credentials.json
 
 # Claude Code personal settings
 .claude/settings.local.json
+
+# local module build outputs
+/modules/*/android/build/

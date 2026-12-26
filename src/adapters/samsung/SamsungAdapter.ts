@@ -12,7 +12,7 @@ import {
 import type { SavedDevice } from '../../storage/savedDevice';
 import { checkLocalIp } from '../../utils/localIp';
 import type { ConnectionError, ConnectionState, RemoteKey, TvAdapter } from '../TvAdapter';
-import { createKeyMessage, keyCodes, parseMessage } from './messages';
+import { createKeyMessage, keyCodes, parseMessage, supportedKeys } from './messages';
 
 const CONTROL_PORT = 8002;
 /** TV'nin izin penceresinde görünür. Değişirse TV yeniden izin ister. */
@@ -26,13 +26,15 @@ const APPROVAL_TIMEOUT_MS = 60_000;
 const TOKEN_GRACE_MS = 3000;
 
 type OpenResult =
-  | { status: 'ready'; socket: TvSocket; credentials: DeviceCredentials }
+  | { status: 'ready'; socket: TvSocket; credentials: DeviceCredentials; openedAt: number }
   /** TV, kullanıcıya sormadan token'ı geri çevirdi. */
   | { status: 'tokenRejected' }
   | { status: 'error'; reason: ConnectionError }
   | { status: 'cancelled' };
 
 export class SamsungAdapter implements TvAdapter {
+  readonly supportedKeys = supportedKeys;
+
   private state: ConnectionState = { status: 'disconnected' };
   private readonly listeners = new Set<(state: ConnectionState) => void>();
   private socket: TvSocket | null = null;
@@ -89,6 +91,7 @@ export class SamsungAdapter implements TvAdapter {
   }
 
   private async runAttempt(signal: AbortSignal): Promise<void> {
+    const startedAt = Date.now();
     this.setState({ status: 'connecting' });
 
     if (!isTvSocketSupported) {
@@ -117,6 +120,9 @@ export class SamsungAdapter implements TvAdapter {
       case 'ready':
         this.socket = result.socket;
         this.setState({ status: 'connected' });
+        console.log(
+          `Samsung bağlantısı hazır: ${Date.now() - startedAt} ms, soketin açılması ${result.openedAt - startedAt} ms`,
+        );
         await this.saveCredentials(saved, result.credentials);
         return;
       case 'error':
@@ -135,6 +141,7 @@ export class SamsungAdapter implements TvAdapter {
 
       const token = saved?.token ?? null;
       let fingerprint: string | null = null;
+      let openedAt = 0;
       let awaitingApproval = false;
       let settled = false;
       let graceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -163,6 +170,7 @@ export class SamsungAdapter implements TvAdapter {
 
         onOpen: (openedFingerprint) => {
           fingerprint = openedFingerprint;
+          openedAt = Date.now();
           approvalTimer = setTimeout(() => fail('timeout'), APPROVAL_TIMEOUT_MS);
           if (token) graceTimer = setTimeout(showApproval, TOKEN_GRACE_MS);
           else showApproval();
@@ -179,6 +187,7 @@ export class SamsungAdapter implements TvAdapter {
                 status: 'ready',
                 socket,
                 credentials: { fingerprint, token: message.token ?? token },
+                openedAt,
               });
               break;
             case 'denied':

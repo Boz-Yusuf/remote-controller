@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { ConnectionState, RemoteKey } from '../adapters/TvAdapter';
+import type { ConnectionError, ConnectionState, RemoteKey } from '../adapters/TvAdapter';
+import { deniedHelp } from '../components/connectionHelp';
 import { Icon, type IconName } from '../components/Icon';
 import { RemoteButton } from '../components/RemoteButton';
 import { DESIGN_WIDTH, MAX_FONT_SCALE, useScreenLayout } from '../components/useScreenLayout';
@@ -10,7 +11,10 @@ import { colors, fontFamily } from '../theme';
 type RemoteScreenProps = {
   deviceName: string;
   connectionState: ConnectionState;
+  /** Bağlıyken yalnızca bu tuşlar aktiftir. */
+  supportedKeys: ReadonlySet<RemoteKey>;
   onKey: (key: RemoteKey) => void;
+  onRetry: () => void;
   onPressDevice: () => void;
 };
 
@@ -21,6 +25,18 @@ const statusViews: Record<ConnectionState['status'], { text: string; color: stri
   disconnected: { text: 'Bağlantı yok', color: colors.statusOffline },
   error: { text: 'Bağlantı yok', color: colors.statusOffline },
 };
+
+const errorTexts: Record<ConnectionError, string> = {
+  unreachable: 'TV’ye ulaşılamadı',
+  denied: 'TV izin vermedi',
+  timeout: 'TV’de izin verilmedi',
+  certificate: 'TV’nin güvenlik bilgisi değişmiş',
+  unsupported: 'Bu platformda henüz desteklenmiyor',
+  unknown: 'Bağlanılamadı',
+};
+
+const dialKeys: RemoteKey[] = ['up', 'down', 'left', 'right', 'ok'];
+const volumeKeys: RemoteKey[] = ['volumeUp', 'volumeDown'];
 
 const shortcuts: { key: RemoteKey; icon: IconName; label: string }[] = [
   { key: 'back', icon: 'back', label: 'Geri' },
@@ -34,16 +50,49 @@ const MIN_CONTENT_HEIGHT = 572 + 3 * 20;
 export function RemoteScreen({
   deviceName,
   connectionState,
+  supportedKeys,
   onKey,
+  onRetry,
   onPressDevice,
 }: RemoteScreenProps) {
   const { paddingTop, paddingBottom, scale } = useScreenLayout(MIN_CONTENT_HEIGHT);
   const styles = useMemo(() => createStyles(scale), [scale]);
 
   const status = statusViews[connectionState.status];
-  const disabled = connectionState.status !== 'connected';
-  const dimmed = disabled && styles.dimmed;
-  const buttonProps = { onKey, disabled };
+  const error = connectionState.status === 'error' ? connectionState.reason : null;
+  const statusText = error ? errorTexts[error] : status.text;
+  const canRetry =
+    connectionState.status === 'disconnected' || (error !== null && error !== 'unsupported');
+
+  const isDisabled = (key: RemoteKey) =>
+    connectionState.status !== 'connected' || !supportedKeys.has(key);
+  const dimIfDisabled = (...keys: RemoteKey[]) => keys.every(isDisabled) && styles.dimmed;
+  const buttonProps = (remoteKey: RemoteKey) => ({
+    remoteKey,
+    onKey,
+    disabled: isDisabled(remoteKey),
+  });
+
+  // Yeniden denemenin tek başına çözmediği hatalarda önce ne yapılacağı anlatılır.
+  function handlePressStatus() {
+    if (error === 'denied') {
+      Alert.alert('TV izin vermedi', deniedHelp, [
+        { text: 'Kapat', style: 'cancel' },
+        { text: 'Tekrar dene', onPress: onRetry },
+      ]);
+    } else if (error === 'certificate') {
+      Alert.alert(
+        'TV’nin güvenlik bilgisi değişmiş',
+        'Bu TV’nin kendi TV’n olduğundan eminsen cihazı yeniden ekle. TV’de tekrar izin istenecek.',
+        [
+          { text: 'Kapat', style: 'cancel' },
+          { text: 'Yeniden ekle', onPress: onPressDevice },
+        ],
+      );
+    } else {
+      onRetry();
+    }
+  }
 
   return (
     <View style={[styles.screen, { paddingTop, paddingBottom }]}>
@@ -66,22 +115,29 @@ export function RemoteScreen({
                 {deviceName}
               </Text>
             </Pressable>
-            <View style={styles.status}>
+            <Pressable
+              accessibilityRole={canRetry ? 'button' : undefined}
+              accessibilityHint={canRetry ? 'Yeniden bağlanır' : undefined}
+              disabled={!canRetry}
+              hitSlop={{ top: 4, bottom: 12, left: 12, right: 12 }}
+              onPress={handlePressStatus}
+              style={({ pressed }) => [styles.status, pressed && styles.devicePressed]}
+            >
               <View style={[styles.statusDot, { backgroundColor: status.color }]} />
               <Text
                 accessibilityLiveRegion="polite"
                 maxFontSizeMultiplier={MAX_FONT_SCALE}
-                numberOfLines={1}
+                numberOfLines={2}
                 style={styles.statusText}
               >
-                {status.text}
+                {statusText}
+                {canRetry && <Text style={styles.retryText}> · Tekrar dene</Text>}
               </Text>
-            </View>
+            </Pressable>
           </View>
-          <View style={dimmed} needsOffscreenAlphaCompositing>
+          <View style={dimIfDisabled('power')} needsOffscreenAlphaCompositing>
             <RemoteButton
-              {...buttonProps}
-              remoteKey="power"
+              {...buttonProps('power')}
               label="Aç / kapat"
               style={styles.power}
             >
@@ -90,17 +146,16 @@ export function RemoteScreen({
           </View>
         </View>
 
-        <View style={[styles.dial, dimmed]} needsOffscreenAlphaCompositing>
-          <RemoteButton {...buttonProps} remoteKey="up" label="Yukarı" style={styles.arrow}>
+        <View style={[styles.dial, dimIfDisabled(...dialKeys)]} needsOffscreenAlphaCompositing>
+          <RemoteButton {...buttonProps('up')} label="Yukarı" style={styles.arrow}>
             <Icon name="up" size={30 * scale} color={colors.text} />
           </RemoteButton>
           <View style={styles.dialRow}>
-            <RemoteButton {...buttonProps} remoteKey="left" label="Sol" style={styles.arrowSide}>
+            <RemoteButton {...buttonProps('left')} label="Sol" style={styles.arrowSide}>
               <Icon name="left" size={30 * scale} color={colors.text} />
             </RemoteButton>
             <RemoteButton
-              {...buttonProps}
-              remoteKey="ok"
+              {...buttonProps('ok')}
               label="OK"
               variant="accent"
               style={styles.ok}
@@ -109,40 +164,39 @@ export function RemoteScreen({
                 OK
               </Text>
             </RemoteButton>
-            <RemoteButton {...buttonProps} remoteKey="right" label="Sağ" style={styles.arrowSide}>
+            <RemoteButton {...buttonProps('right')} label="Sağ" style={styles.arrowSide}>
               <Icon name="right" size={30 * scale} color={colors.text} />
             </RemoteButton>
           </View>
-          <RemoteButton {...buttonProps} remoteKey="down" label="Aşağı" style={styles.arrow}>
+          <RemoteButton {...buttonProps('down')} label="Aşağı" style={styles.arrow}>
             <Icon name="down" size={30 * scale} color={colors.text} />
           </RemoteButton>
         </View>
 
-        <View style={[styles.shortcuts, dimmed]} needsOffscreenAlphaCompositing>
+        <View style={styles.shortcuts}>
           {shortcuts.map(({ key, icon, label }) => (
-            <RemoteButton
-              {...buttonProps}
+            <View
               key={key}
-              remoteKey={key}
-              label={label}
-              style={styles.shortcut}
+              style={[styles.shortcutSlot, dimIfDisabled(key)]}
+              needsOffscreenAlphaCompositing
             >
-              <Icon name={icon} size={25 * scale} color={colors.text} />
-              <Text
-                maxFontSizeMultiplier={MAX_FONT_SCALE}
-                numberOfLines={1}
-                style={styles.shortcutText}
-              >
-                {label}
-              </Text>
-            </RemoteButton>
+              <RemoteButton {...buttonProps(key)} label={label} style={styles.shortcut}>
+                <Icon name={icon} size={25 * scale} color={colors.text} />
+                <Text
+                  maxFontSizeMultiplier={MAX_FONT_SCALE}
+                  numberOfLines={1}
+                  style={styles.shortcutText}
+                >
+                  {label}
+                </Text>
+              </RemoteButton>
+            </View>
           ))}
         </View>
 
-        <View style={[styles.volume, dimmed]} needsOffscreenAlphaCompositing>
+        <View style={[styles.volume, dimIfDisabled(...volumeKeys)]} needsOffscreenAlphaCompositing>
           <RemoteButton
-            {...buttonProps}
-            remoteKey="volumeDown"
+            {...buttonProps('volumeDown')}
             label="Sesi kıs"
             style={styles.volumeButton}
           >
@@ -157,8 +211,7 @@ export function RemoteScreen({
             Ses
           </Text>
           <RemoteButton
-            {...buttonProps}
-            remoteKey="volumeUp"
+            {...buttonProps('volumeUp')}
             label="Sesi aç"
             style={styles.volumeButton}
           >
@@ -229,6 +282,9 @@ function createStyles(scale: number) {
       fontWeight: '600',
       lineHeight: s(20),
     },
+    retryText: {
+      color: colors.text,
+    },
     power: {
       width: s(60),
       height: s(60),
@@ -276,8 +332,10 @@ function createStyles(scale: number) {
       flexDirection: 'row',
       gap: s(12),
     },
-    shortcut: {
+    shortcutSlot: {
       flex: 1,
+    },
+    shortcut: {
       height: s(84),
       gap: s(8),
       borderRadius: s(24),

@@ -25,6 +25,10 @@ export async function storeCredentials(
   await SecureStore.setItemAsync(storageKey(deviceId), JSON.stringify(credentials));
 }
 
+export async function deleteCredentials(deviceId: string): Promise<void> {
+  await SecureStore.deleteItemAsync(storageKey(deviceId));
+}
+
 /** SecureStore anahtarında yalnızca harf, rakam, ".", "-" ve "_" olabilir. Kimlikte ":" bulunuyor. */
 function storageKey(deviceId: string): string {
   const safeId = deviceId.replace(

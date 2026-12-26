@@ -7,6 +7,10 @@ export const keyCodes: Partial<Record<RemoteKey, string>> = {
   mute: 'KEY_MUTE',
 };
 
+export const supportedKeys: ReadonlySet<RemoteKey> = new Set(
+  Object.keys(keyCodes) as RemoteKey[],
+);
+
 export function createKeyMessage(keyCode: string): string {
   return JSON.stringify({
     method: 'ms.remote.control',

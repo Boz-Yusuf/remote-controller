@@ -19,6 +19,8 @@ export type ConnectionState =
   | { status: 'error'; reason: ConnectionError };
 
 export interface TvAdapter {
+  /** Bu adaptörün gönderebildiği tuşlar. Diğerleri kumandada pasif görünür. */
+  readonly supportedKeys: ReadonlySet<RemoteKey>;
   /** Deneme bitince tamamlanır. Reddedilmez, sonuç `onStateChange` ile bildirilir. */
   connect(): Promise<void>;
   disconnect(): void;

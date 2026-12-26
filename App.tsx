@@ -3,43 +3,65 @@ import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { startAdapterTest } from './src/adapters/devAdapterTest';
-import type { ConnectionState, RemoteKey } from './src/adapters/TvAdapter';
-import { AddDeviceScreen } from './src/screens/AddDeviceScreen';
+import type { ConnectionState } from './src/adapters/TvAdapter';
+import { useTvConnection } from './src/adapters/useTvConnection';
+import { AddDeviceScreen, type AddDeviceOptions } from './src/screens/AddDeviceScreen';
 import { RemoteScreen } from './src/screens/RemoteScreen';
+import { deleteCredentials } from './src/storage/deviceCredentials';
 import { loadSavedDevice, storeSavedDevice, type SavedDevice } from './src/storage/savedDevice';
 import { colors } from './src/theme';
-
-// Bağlantı kodu yazılana kadar sabit.
-const connectionState: ConnectionState = { status: 'disconnected' };
-
-function handleKey(key: RemoteKey) {
-  console.log('Tuş:', key);
-}
 
 export default function App() {
   const [loading, setLoading] = useState(true);
   const [device, setDevice] = useState<SavedDevice | null>(null);
   const [editingDevice, setEditingDevice] = useState(false);
+  const { state, supportedKeys, open, ensureOpen, close, sendKey } = useTvConnection();
 
+  // Kumanda açılınca kayıtlı cihaza bir kez bağlanılır.
   useEffect(() => {
+    let active = true;
     loadSavedDevice()
-      .then(setDevice)
+      .then((saved) => {
+        if (!active || !saved) return;
+        setDevice(saved);
+        void open(saved);
+      })
       .catch((cause) => console.error('Kayıtlı cihaz okunamadı:', cause))
       .finally(() => setLoading(false));
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
-  // GEÇİCİ: adaptör denemesi, ekranlar gerçek akışa bağlanınca silinir.
-  useEffect(() => {
-    if (__DEV__ && device) return startAdapterTest(device);
-  }, [device]);
+  const closeAddDevice = useCallback(() => {
+    setEditingDevice(false);
+    // Başka bir cihaz denendiyse veya bağlantı kapatıldıysa kayıtlı cihaza dönülür.
+    if (device) ensureOpen(device);
+  }, [device, ensureOpen]);
 
-  const closeAddDevice = useCallback(() => setEditingDevice(false), []);
+  /** Bağlanır ve ancak TV izin verdiyse cihazı kaydedip kumandayı açar. */
+  async function addDevice(
+    nextDevice: SavedDevice,
+    { resetPermission }: AddDeviceOptions,
+  ): Promise<ConnectionState> {
+    if (resetPermission) await deleteCredentials(nextDevice.id);
 
-  async function handleDeviceFound(nextDevice: SavedDevice) {
-    await storeSavedDevice(nextDevice);
+    const result = await open(nextDevice);
+    if (result.status !== 'connected') return result;
+
+    try {
+      await storeSavedDevice(nextDevice);
+    } catch (cause) {
+      close();
+      throw cause;
+    }
+    // Tek kayıt tutulduğu için eski cihaz silinmiş olur, izni de silinir.
+    if (device && device.id !== nextDevice.id) {
+      deleteCredentials(device.id).catch(() => console.error('Eski cihazın izni silinemedi'));
+    }
     setDevice(nextDevice);
     setEditingDevice(false);
+    return result;
   }
 
   function renderScreen() {
@@ -49,8 +71,10 @@ export default function App() {
       return (
         <AddDeviceScreen
           initialIp={device?.ip}
-          onDeviceFound={handleDeviceFound}
+          awaitingApproval={state.status === 'awaitingApproval'}
+          onDeviceFound={addDevice}
           onBack={device ? closeAddDevice : undefined}
+          onCancelApproval={close}
         />
       );
     }
@@ -58,8 +82,10 @@ export default function App() {
     return (
       <RemoteScreen
         deviceName={device.name}
-        connectionState={connectionState}
-        onKey={handleKey}
+        connectionState={state}
+        supportedKeys={supportedKeys}
+        onKey={sendKey}
+        onRetry={() => void open(device)}
         onPressDevice={() => setEditingDevice(true)}
       />
     );

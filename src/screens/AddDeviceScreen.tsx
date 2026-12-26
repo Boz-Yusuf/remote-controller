@@ -14,7 +14,9 @@ import {
 } from 'react-native';
 
 import { findDevice } from '../adapters/findDevice';
+import type { ConnectionError, ConnectionState } from '../adapters/TvAdapter';
 import { Button } from '../components/Button';
+import { deniedHelp } from '../components/connectionHelp';
 import { Icon } from '../components/Icon';
 import { TvApprovalImage } from '../components/TvApprovalImage';
 import { DESIGN_WIDTH, MAX_FONT_SCALE, useScreenLayout } from '../components/useScreenLayout';
@@ -22,15 +24,23 @@ import type { SavedDevice } from '../storage/savedDevice';
 import { colors, fontFamily } from '../theme';
 import { checkLocalIp, normalizeIpInput } from '../utils/localIp';
 
+export type AddDeviceOptions = {
+  /** Cihazın kayıtlı izni silinir ve TV'de yeniden izin istenir. */
+  resetPermission: boolean;
+};
+
 type AddDeviceScreenProps = {
   initialIp?: string;
-  /** TV'de izin bekleme halini gösterir. */
-  awaitingApproval?: boolean;
-  /** Cihaz doğrulanınca çağrılır. Reddedilirse ekranda hata gösterilir. */
-  onDeviceFound: (device: SavedDevice) => Promise<void>;
+  /** Bağlanırken TV'de izin beklendiğini bildirir. */
+  awaitingApproval: boolean;
+  /**
+   * Cihaza bağlanır, bağlantının son durumunu döndürür. `connected` ise bu ekran kapanır.
+   * Cihaz kaydedilemezse reddedilir.
+   */
+  onDeviceFound: (device: SavedDevice, options: AddDeviceOptions) => Promise<ConnectionState>;
   /** Verilmezse geri düğmesi görünmez. */
   onBack?: () => void;
-  onCancelApproval?: () => void;
+  onCancelApproval: () => void;
 };
 
 const ipErrors = {
@@ -44,9 +54,19 @@ const findErrors = {
   unsupported: 'Bu adresteki cihaz desteklenen bir TV değil.',
 };
 
+const connectionErrors: Record<ConnectionError, string> = {
+  unreachable: "TV'ye bağlanılamadı. TV'nin açık ve aynı Wi-Fi'da olduğunu kontrol et.",
+  denied: `TV izin vermedi. ${deniedHelp}`,
+  timeout: "TV'de izin verilmedi. Tekrar dene ve TV'de çıkan pencereyi onayla.",
+  certificate:
+    "Bu TV'nin güvenlik bilgisi değişmiş. TV'nin kendi TV'n olduğundan eminsen tekrar Bağlan'a bas, TV'de yeniden izin istenecek.",
+  unsupported: 'Bu platformda henüz desteklenmiyor.',
+  unknown: 'Bağlantı kurulamadı. Tekrar dene.',
+};
+
 export function AddDeviceScreen({
   initialIp = '',
-  awaitingApproval = false,
+  awaitingApproval,
   onDeviceFound,
   onBack,
   onCancelApproval,
@@ -57,8 +77,11 @@ export function AddDeviceScreen({
   const [ip, setIp] = useState(initialIp);
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
+  const [showApproval, setShowApproval] = useState(false);
 
   const search = useRef<AbortController | null>(null);
+  /** Sertifikası değişmiş cihazın adresi. Aynı adrese yeniden bağlanmak, izni sıfırlamayı onaylar. */
+  const changedCertificateIp = useRef<string | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const connectBottom = useRef(0);
@@ -67,14 +90,22 @@ export function AddDeviceScreen({
   // Ekrandan çıkılınca süren kontrol iptal edilir.
   useEffect(() => () => search.current?.abort(), []);
 
+  // İzin gelince cihaz kaydedilene kadar forma dönülmez, bu yüzden hal burada tutulur.
   useEffect(() => {
-    if (!onBack) return;
+    if (checking && awaitingApproval) setShowApproval(true);
+  }, [checking, awaitingApproval]);
+
+  // İzin beklenirken geri gitmek yalnızca beklemekten vazgeçer.
+  const handleBack = showApproval ? onCancelApproval : onBack;
+
+  useEffect(() => {
+    if (!handleBack) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      onBack();
+      handleBack();
       return true;
     });
     return () => subscription.remove();
-  }, [onBack]);
+  }, [handleBack]);
 
   // Klavye alanı daraltınca Bağlan düğmesini görünür alana getirir.
   const keepConnectVisible = useCallback(() => {
@@ -113,16 +144,24 @@ export function AddDeviceScreen({
       const result = await findDevice(ip, controller.signal);
       if (controller.signal.aborted) return;
 
-      if (result.status === 'found') {
-        await onDeviceFound(result.device);
-      } else {
+      if (result.status !== 'found') {
         showError(findErrors[result.status]);
+        return;
       }
+
+      const resetPermission = changedCertificateIp.current === ip;
+      changedCertificateIp.current = null;
+      const connection = await onDeviceFound(result.device, { resetPermission });
+      if (controller.signal.aborted || connection.status !== 'error') return;
+
+      if (connection.reason === 'certificate') changedCertificateIp.current = ip;
+      showError(connectionErrors[connection.reason]);
     } catch (cause) {
       console.error('Cihaz kaydedilemedi:', cause);
       showError('Cihaz kaydedilemedi. Tekrar dene.');
     } finally {
       setChecking(false);
+      setShowApproval(false);
     }
   }
 
@@ -131,7 +170,7 @@ export function AddDeviceScreen({
   const header = (
     <View style={styles.header}>
       {onBack && (
-        <Button label="Geri" onPress={onBack} style={styles.back}>
+        <Button label="Geri" onPress={() => handleBack?.()} style={styles.back}>
           <Icon name="left" size={26 * scale} color={colors.text} />
         </Button>
       )}
@@ -145,7 +184,7 @@ export function AddDeviceScreen({
     </View>
   );
 
-  if (awaitingApproval) {
+  if (showApproval) {
     return (
       <View style={styles.screen}>
         <View style={[styles.content, { paddingTop, paddingBottom }]}>
@@ -159,7 +198,7 @@ export function AddDeviceScreen({
               Ekranda çıkan pencerede kumandanla "İzin Ver"i seç. Bunu yalnızca bir kez yapacaksın.
             </Text>
           </View>
-          <Button label="Vazgeç" onPress={() => onCancelApproval?.()} style={styles.action}>
+          <Button label="Vazgeç" onPress={onCancelApproval} style={styles.action}>
             <Text maxFontSizeMultiplier={MAX_FONT_SCALE} style={styles.cancelText}>
               Vazgeç
             </Text>

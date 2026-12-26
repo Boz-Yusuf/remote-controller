@@ -66,6 +66,8 @@ type ConnectionState =
   | { status: 'error'; reason: ConnectionError };
 
 interface TvAdapter {
+  /** Bu adaptörün gönderebildiği tuşlar. Diğerleri kumandada pasif görünür. */
+  readonly supportedKeys: ReadonlySet<RemoteKey>;
   /** Deneme bitince tamamlanır. Reddedilmez, sonuç `onStateChange` ile bildirilir. */
   connect(): Promise<void>;
   disconnect(): void;
@@ -105,6 +107,7 @@ Kurallar:
 - Birden fazla cihaz desteği gelince cihaz, kumandanın üstündeki ada dokununca alttan açılan panelden değiştirilir. Ayrı bir "Cihazlarım" ana ekranı yapılmaz.
 - Bağlantı yokken kumanda tuşları soluk ve pasiftir. Sahte "Bağlı" durumu gösterilmez.
 - Ses seviyesi sayı olarak gösterilmez, monitörün bu bilgiyi gönderdiği doğrulanmadı.
+- Sessiz tuşunun yazısı tahminle değiştirilmez. TV'nin bildirdiği duruma göre değişmesi `docs/gelecek-ozellikler.txt` içinde.
 
 ### Tasarım kaynakları
 
@@ -140,17 +143,25 @@ Mac'ten `curl` ve `wscat` ile denendi (Aralık 2026):
 - `KEY_VOLUP` komutu sesi artırıyor.
 - Bağlantı sırasında `ms.remote.touchEnable` ve `ms.remote.touchDisable` mesajları da geliyor. Bunlar yok sayılır, hata sayılmaz.
 
-Android sanal cihazından, `modules/tv-socket` ile denendi (Aralık 2026, gerçek telefonda henüz denenmedi):
+Android sanal cihazından, `modules/tv-socket` ile denendi (Aralık 2026):
 
 - Kendinden imzalı sertifikayla bağlanılıyor. Yanlış parmak izi, monitöre istek gitmeden reddediliyor.
 - Soket yaklaşık 0,5 saniyede, izin verilmeden önce açılıyor. `ms.channel.connect` ancak onaydan sonra geliyor.
 - `KEY_VOLUP` uygulamadan gönderilince monitörün sesi artıyor.
 - Monitör ping'e cevap veriyor, 10 saniyelik ping aralığıyla bağlantı en az 3 dakika açık kaldı.
 - `KEY_VOLDOWN` ve `KEY_MUTE` çalışıyor.
-- Kayıtlı token'la izin penceresi çıkmadan bağlanılıyor. Bir ölçümde 2 saniye sürdü, bunun yaklaşık 1,5 saniyesi soket açıldıktan sonra monitörün cevabını beklemekle geçti. 1 saniye hedefi gerçek telefonda ölçülecek.
+- Kayıtlı token'la izin penceresi çıkmadan bağlanılıyor.
 - Geçersiz token'da monitör hata mesajı göndermiyor, izin penceresini yeniden açıyor.
+- Kumanda ve cihaz ekle ekranlarından da denendi: üç ses tuşu, izin istemeden yeniden açılış ve aynı cihazı yeniden ekleme çalışıyor.
 - Pencereye dokunulmazsa monitör yaklaşık 30 saniye sonra `ms.channel.timeOut` gönderiyor.
 - Reddedilince `ms.channel.unauthorized` geliyor ve monitör uygulamayı engelliyor: sonraki denemelerde pencere çıkmadan hemen `ms.channel.unauthorized` dönüyor.
+
+Gerçek telefonda denendi (Galaxy S24, Android 17, geliştirme sürümü, Aralık 2026):
+
+- İzin, token ve üç ses tuşu çalışıyor. Uygulama yeniden açılınca izin istenmeden bağlanılıyor.
+- Soket 50-200 ms'de açılıyor. Monitöre son saniyelerde bağlanılmışsa toplam bağlanma 220-340 ms sürüyor.
+- Son bağlantının üzerinden yaklaşık 20 saniye veya daha fazla geçmişse toplam 1,5-1,7 saniye sürüyor. Fark, monitörün `ms.channel.connect` göndermesini beklemekle geçiyor. 1 saniye hedefi bu durumda tutmuyor.
+- Telefonun ekranı kapanınca açık bağlantı `SocketException` ile kopuyor. Ekran açılınca kullanıcı "Tekrar dene"ye dokunmalı, otomatik yeniden bağlanma Aşama 2'de.
 
 ### Bağlantı kuralları
 
@@ -196,12 +207,12 @@ Topluluk bilgisine dayanır, gerçek cihazda denenmelidir.
 
 ### Aşama 1: İskelet (şu anki aşama)
 
-- [ ] Expo projesi ve development build Android telefonda çalışıyor
-- [x] Kumanda ekranı görsel olarak hazır (tuşlar henüz komut göndermiyor)
-- [ ] Cihaz ekle ekranı: IP elle giriliyor ve cihaz kaydediliyor
-- [ ] Monitöre bağlanılıyor ve izin penceresi onaylanıyor
-- [ ] Token kaydediliyor, ikinci bağlantıda tekrar izin istenmiyor
-- [ ] Ses açma tuşu çalışıyor
+- [x] Expo projesi ve development build Android telefonda çalışıyor
+- [x] Kumanda ekranı görsel olarak hazır (yalnızca üç ses tuşu aktif, diğerleri soluk)
+- [x] Cihaz ekle ekranı: IP elle giriliyor ve cihaz kaydediliyor
+- [x] Monitöre bağlanılıyor ve izin penceresi onaylanıyor
+- [x] Token kaydediliyor, ikinci bağlantıda tekrar izin istenmiyor
+- [x] Ses açma tuşu çalışıyor
 
 Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara geçilmez. Kumanda ve cihaz ekle ekranlarının görsel olarak önden yapılması bilinçli bir istisnadır, başka ekran eklenmez.
 
