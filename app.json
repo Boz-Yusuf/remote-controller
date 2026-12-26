@@ -14,6 +14,7 @@
       }
     },
     "android": {
+      "package": "com.devyusuf.remotecontroller",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
