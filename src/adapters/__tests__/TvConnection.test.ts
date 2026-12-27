@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import type { SavedDevice } from '../../storage/savedDevice';
-import type { ConnectionError } from '../TvAdapter';
+import type { ConnectionError, RemoteKey } from '../TvAdapter';
 import { TvConnection, type OpenOptions } from '../TvConnection';
 import { FakeTvAdapter } from './FakeTvAdapter';
 
@@ -340,6 +340,22 @@ describe('tuşlar', () => {
     expect(enabledKeys()).toEqual(['mute', 'volumeDown', 'volumeUp']);
     tv.askApproval();
     expect(enabledKeys()).toEqual([]);
+  });
+
+  const connectedOnlyKeys: RemoteKey[] = ['up', 'down', 'left', 'right', 'ok', 'back', 'home'];
+  test.each(connectedOnlyKeys)('%s yalnızca bağlıyken çalışır, bekletilmez', async (key) => {
+    void open();
+    expect(enabledKeys()).not.toContain(key);
+    connection.sendKey('volumeUp');
+    connection.sendKey(key);
+    await jest.advanceTimersByTimeAsync(0);
+    tv.accept();
+    // Bekleyen ses tuşu gider, yerine bu tuş geçmez.
+    expect(tv.sentKeys).toEqual(['volumeUp']);
+
+    expect(enabledKeys()).toContain(key);
+    connection.sendKey(key);
+    expect(tv.sentKeys).toEqual(['volumeUp', key]);
   });
 
   test('bağlıyken gönderilemeyen tuş uyarılır', async () => {

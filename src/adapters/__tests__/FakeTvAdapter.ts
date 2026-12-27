@@ -11,10 +11,19 @@ import {
  * sürerken gelen `connect()` çağrısı yeni bir deneme başlatmaz.
  */
 export class FakeTvAdapter implements TvAdapter {
+  /** Bütün tuşlar desteklenir, böylece bağlanırken pasif kalanları yalnızca `TvConnection` belirler. */
   readonly supportedKeys: ReadonlySet<RemoteKey> = new Set<RemoteKey>([
+    'power',
     'volumeUp',
     'volumeDown',
     'mute',
+    'up',
+    'down',
+    'left',
+    'right',
+    'ok',
+    'back',
+    'home',
   ]);
 
   /** Başlatılan deneme sayısı. */

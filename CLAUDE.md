@@ -142,7 +142,7 @@ Kurallar `src/adapters/TvConnection.ts` içindedir, adaptörler kendiliğinden y
 - Bilinen istisna: geçersiz token 3 saniye sonra anlaşılıyor. Bu sürede kopma olur veya uygulamadan çıkıp dönülürse ikinci bir pencere açılabilir.
 - Token'a 3 saniye cevap gelmezse TV'nin açık olup olmadığına bakılır (`PowerState`, 0,5 ve 3 saniyede). Beklemedeyse veya cevap vermiyorsa izin penceresi sanılmaz, `unreachable` sayılır ve yeniden denenir.
 - Cihaz ekle ekranında ilk bağlantı bir kez denenir.
-- Bağlanırken basılan son ses tuşu en fazla 3 saniye bekletilir ve bağlanınca bir kez gönderilir. Geç gitmesi şaşırtacak tuşlar (açma/kapama gibi) bekletilmez.
+- Bağlanırken basılan son ses tuşu en fazla 3 saniye bekletilir ve bağlanınca bir kez gönderilir. Geç gitmesi şaşırtacak tuşlar (yön, OK, geri, ana ekran, açma/kapama) bekletilmez, yalnızca bağlıyken çalışır.
 - Alınan izin adaptörün belleğinde de tutulur, telefona kaydedilemese bile yeniden bağlanınca pencere açılmaz.
 - Soket önce düzgün kapatılır, TV 1 saniyede cevap vermezse zorla kesilir. Süre Kotlin'dedir, çünkü React Native arka planda JS zamanlayıcılarını durdurur. Yeni bağlantı açılırken kapanmakta olan soketler beklenmeden kesilir.
 
@@ -244,7 +244,8 @@ Galaxy S24 ve gerçek monitörle denendi:
 Topluluk bilgisine dayanır, gerçek cihazda denenmelidir.
 
 - Bağlantı kapandıktan sonra, açık kalan izin penceresinde verilen iznin geçerli olup olmadığı
-- Diğer tuş kodları: `KEY_POWER`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`
+- Uygulamada açılan ama monitörde denenmemiş tuş kodları: `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`
+- `KEY_POWER` (uygulamada henüz açılmadı, güç tuşu pasif)
 
 ### Bilinen riskler
 

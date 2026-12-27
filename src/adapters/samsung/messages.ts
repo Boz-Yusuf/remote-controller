@@ -1,10 +1,18 @@
 import type { RemoteKey } from '../TvAdapter';
 
-/** Yalnızca uygulamada açılmış tuşlar. Diğer kodlar gerçek cihazda denendikçe eklenir. */
+/** Yalnızca uygulamada açılmış tuşlar. Burada olmayan tuş kumandada pasif görünür. */
 export const keyCodes: Partial<Record<RemoteKey, string>> = {
   volumeUp: 'KEY_VOLUP',
   volumeDown: 'KEY_VOLDOWN',
   mute: 'KEY_MUTE',
+  // Aşağıdaki kodlar topluluk bilgisine dayanır, gerçek monitörde henüz denenmedi.
+  up: 'KEY_UP',
+  down: 'KEY_DOWN',
+  left: 'KEY_LEFT',
+  right: 'KEY_RIGHT',
+  ok: 'KEY_ENTER',
+  back: 'KEY_RETURN',
+  home: 'KEY_HOME',
 };
 
 export const supportedKeys: ReadonlySet<RemoteKey> = new Set(
