@@ -31,6 +31,7 @@ Yeni bir kütüphane eklemeden önce nedenini açıkla ve onay al.
 Komutlar:
 
 ```bash
+npm test               # testler, her işin sonunda
 npx expo start         # günlük geliştirme
 npx expo run:ios       # iOS build, native bir şey değişince
 npx expo run:android   # Android build, native bir şey değişince
@@ -39,6 +40,13 @@ npx expo run:android   # Android build, native bir şey değişince
 Android build için `JAVA_HOME` (Android Studio içindeki `jbr`) ve `ANDROID_HOME` (`~/Library/Android/sdk`) tanımlı olmalıdır.
 
 `npm audit fix --force` çalıştırılmaz, Expo'nun uyumlu paket sürümlerini bozabilir.
+
+### Testler
+
+- Yeniden bağlanma kuralları `src/adapters/__tests__/TvConnection.test.ts` içinde sınanır. TV'nin yerine `FakeTvAdapter.ts` geçer, gerçek ağ veya cihaz kullanılmaz.
+- `jest` yalnızca geliştirme bağımlılığıdır, uygulamaya girmez. Sahte zamanlayıcıları sayesinde saniyeler süren denemeler beklenmeden sınanır. TypeScript'i `expo` ile gelen `babel-preset-expo` çevirir (`jest.config.js`).
+- `jest-expo` eklenmedi, çünkü şimdilik ekran veya native modül testi yok. Gerekirse o zaman eklenir.
+- Testlerin geçmesi gerçek cihazda denemenin yerini tutmaz.
 
 ## Mimari
 
@@ -300,6 +308,7 @@ Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara ge�
 
 ## Çalışma kuralları
 
+- Her işin sonunda `npm test` çalıştırılır. Test geçmiyorsa iş bitmiş sayılmaz.
 - Yalnızca bulunulan aşamanın işleri yapılır, sonraki aşamalar için önden kod yazılmaz.
 - Küçük adımlarla ilerlenir, her adım gerçek cihazda denenir.
 - Cihazda denenmemiş bir şey için "çalışıyor" denmez, neyin test edilmesi gerektiği söylenir.
