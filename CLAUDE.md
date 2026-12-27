@@ -317,3 +317,16 @@ Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara ge�
 - Token'lar loglara yazılmaz ve repoya eklenmez. Gerçek IP adresleri de repoya yazılmaz.
 - IP adresi ve cihaz kimliği de loglanmaz. Hata nesnesi veya metni doğrudan yazılmaz, `errorLabel` ile yalnızca adı ve kodu yazılır.
 - Cihazda yeni bir şey doğrulanınca bu dosyadaki ilgili not güncellenir.
+
+## Geliştirme döngüsü
+
+- Pano: https://app.notion.com/p/4432e68b632c814b97e8cfb40b4ad666
+- Uygulama: Kumanda (yalnızca bu uygulamanın task'leriyle ilgilen)
+- Kritik alanlar: TV bağlantısı, izin ve token saklama, sertifika kontrolü, Kotlin modülü
+
+Kurallar:
+- Kod işleri `/task UYG-<no>` ile yürür. Plan onaylanmadan kod yazılmaz.
+- Kapsam, öncelik ve kabul kriterleri planlama sohbetinde değişir. Claude Code yalnızca durumu, raporu ve test adımlarını yazar, yeni bulduğu işleri "Fikir" olarak açar.
+- "Kullanıcı testi: Gerekli" olan task'i yalnızca kullanıcı onayı "Bitti" yapar.
+- `main` her zaman çalışan sürümdür.
+- Bu dosyaya yalnızca kalıcı kurallar ve mimari kararlar yazılır. İş durumu Notion'dadır.
