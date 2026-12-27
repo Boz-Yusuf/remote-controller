@@ -10,14 +10,20 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class TvSocketModule : Module() {
   private val sockets = ConcurrentHashMap<Int, TvSocket>()
+
+  /** Kapatılması istenmiş ama ağ soketi henüz kapanmamış olanlar. */
+  private val closingSockets = ConcurrentHashMap<Int, TvSocket>()
   private val nextId = AtomicInteger(1)
+  private var networkMonitor: LocalNetworkMonitor? = null
 
   override fun definition() = ModuleDefinition {
     Name("TvSocket")
 
-    Events("onOpen", "onMessage", "onClose")
+    Events("onOpen", "onMessage", "onClose", "onNetworkAvailable")
 
     Function("connect") { url: String, fingerprint: String? ->
+      // Kapanmakta olan eski bağlantı beklenmez, TV'ye aynı anda ikinci bir bağlantı açılmaz.
+      cancelAll(closingSockets)
       val id = nextId.getAndIncrement()
       val socket = TvSocket(parseUrl(url), fingerprint, listenerFor(id))
       sockets[id] = socket
@@ -30,15 +36,36 @@ class TvSocketModule : Module() {
     }
 
     Function("close") { id: Int ->
-      sockets.remove(id)?.close()
+      sockets.remove(id)?.let { socket ->
+        closingSockets[id] = socket
+        socket.close()
+      }
       return@Function Unit
     }
 
-    // Uygulama yeniden yüklenince açık soket kalmaz.
-    OnDestroy {
-      sockets.values.forEach { it.close() }
-      sockets.clear()
+    OnStartObserving("onNetworkAvailable") {
+      val context = appContext.reactContext
+      if (networkMonitor == null && context != null) {
+        networkMonitor = LocalNetworkMonitor(context) { sendEvent("onNetworkAvailable") }
+      }
+      networkMonitor?.start()
     }
+
+    OnStopObserving("onNetworkAvailable") {
+      networkMonitor?.stop()
+    }
+
+    // Uygulama yeniden yüklenince açık veya kapanmakta olan soket kalmaz.
+    OnDestroy {
+      networkMonitor?.stop()
+      cancelAll(sockets)
+      cancelAll(closingSockets)
+    }
+  }
+
+  private fun cancelAll(target: ConcurrentHashMap<Int, TvSocket>) {
+    target.values.forEach { it.cancel() }
+    target.clear()
   }
 
   private fun listenerFor(id: Int) = object : TvSocket.Listener {
@@ -62,6 +89,10 @@ class TvSocketModule : Module() {
           "httpStatus" to details.httpStatus,
         ),
       )
+    }
+
+    override fun onReleased() {
+      closingSockets.remove(id)
     }
   }
 

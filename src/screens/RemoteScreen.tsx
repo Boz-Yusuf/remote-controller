@@ -12,8 +12,8 @@ import { colors, fontFamily } from '../theme';
 type RemoteScreenProps = {
   deviceName: string;
   connectionState: ConnectionState;
-  /** Bağlıyken yalnızca bu tuşlar aktiftir. */
-  supportedKeys: ReadonlySet<RemoteKey>;
+  /** Yalnızca bu tuşlar aktiftir. */
+  enabledKeys: ReadonlySet<RemoteKey>;
   /** Son basılan tuş gönderilemedi. */
   keyFailed: boolean;
   onKey: (key: RemoteKey) => void;
@@ -56,7 +56,7 @@ const MIN_CONTENT_HEIGHT = 572 + 3 * 20;
 export function RemoteScreen({
   deviceName,
   connectionState,
-  supportedKeys,
+  enabledKeys,
   keyFailed,
   onKey,
   onRetry,
@@ -69,7 +69,9 @@ export function RemoteScreen({
   const status = statusViews[connectionState.status];
   const error = connectionState.status === 'error' ? connectionState.reason : null;
   const warning = connectionState.status === 'connected' ? connectionState.warning : undefined;
-  const showKeyFailed = connectionState.status === 'connected' && keyFailed;
+  const showKeyFailed =
+    keyFailed &&
+    (connectionState.status === 'connected' || connectionState.status === 'connecting');
   const statusText = getStatusText();
   const canRetry =
     connectionState.status === 'disconnected' || (error !== null && error !== 'unsupported');
@@ -83,8 +85,7 @@ export function RemoteScreen({
     return status.text;
   }
 
-  const isDisabled = (key: RemoteKey) =>
-    connectionState.status !== 'connected' || !supportedKeys.has(key);
+  const isDisabled = (key: RemoteKey) => !enabledKeys.has(key);
   const dimIfDisabled = (...keys: RemoteKey[]) => keys.every(isDisabled) && styles.dimmed;
   const buttonProps = (remoteKey: RemoteKey) => ({
     remoteKey,

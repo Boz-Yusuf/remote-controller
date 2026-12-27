@@ -2,22 +2,31 @@ export type SamsungDeviceInfo = { id: string; name: string };
 
 /** `/api/v2/` cevabını okur. Samsung TV değilse veya gerekli bir alan eksikse null döner. */
 export function parseDeviceInfo(body: string): SamsungDeviceInfo | null {
+  const device = readDevice(body);
+  if (!device) return null;
+
+  const { type } = device;
+  const id = readText(device.id);
+  const name = decodeEntities(readText(device.name));
+
+  if (typeof type !== 'string' || !type.toLowerCase().includes('samsung')) return null;
+  if (!id || !name) return null;
+  return { id, name };
+}
+
+/** TV kapalı olduğunu söylüyorsa true döner. Bu bilgiyi vermeyen TV açık sayılır. */
+export function isInStandby(body: string): boolean {
+  return readText(readDevice(body)?.PowerState).toLowerCase() === 'standby';
+}
+
+function readDevice(body: string): Record<string, unknown> | null {
   let value: unknown;
   try {
     value = JSON.parse(body);
   } catch {
     return null;
   }
-
-  if (!isRecord(value) || !isRecord(value.device)) return null;
-
-  const { type } = value.device;
-  const id = readText(value.device.id);
-  const name = decodeEntities(readText(value.device.name));
-
-  if (typeof type !== 'string' || !type.toLowerCase().includes('samsung')) return null;
-  if (!id || !name) return null;
-  return { id, name };
+  return isRecord(value) && isRecord(value.device) ? value.device : null;
 }
 
 const entities: Record<string, string> = {

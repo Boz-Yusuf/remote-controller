@@ -27,6 +27,8 @@ import {
   supportedKeys,
   type SamsungMessage,
 } from './messages';
+import { isInStandby } from './parseDeviceInfo';
+import { requestDeviceInfo } from './requestDeviceInfo';
 
 const CONTROL_PORT = 8002;
 /** TV'nin izin penceresinde görünür. Değişirse TV yeniden izin ister. */
@@ -35,9 +37,13 @@ const APP_NAME = 'Kumanda';
 const APPROVAL_TIMEOUT_MS = 60_000;
 /**
  * Token geçerliyken TV'nin cevabı ölçümde yaklaşık 1,5 saniye sürdü. Geçersiz token'da ise TV hata
- * göndermeden izin penceresini açıyor. Bu süre dolunca pencere çıkmış sayılır.
+ * göndermeden izin penceresini açıyor. Bu süre dolunca, TV açıksa pencere çıkmış sayılır.
  */
 const TOKEN_GRACE_MS = 3000;
+/** Token'a bu sürede cevap gelmezse TV'nin açık olup olmadığı ilk kez sorulur. */
+const FIRST_POWER_CHECK_MS = 500;
+/** TV'nin açık olup olmadığı sorulunca cevabın bekleneceği süre. */
+const POWER_CHECK_TIMEOUT_MS = 1500;
 
 type OpenResult =
   | { status: 'ready'; socket: TvSocket; credentials: DeviceCredentials; openedAt: number }
@@ -55,6 +61,13 @@ export class SamsungAdapter implements TvAdapter {
   private attempt: Promise<void> | null = null;
   /** Süren denemeyi iptal eder. */
   private cancelAttempt: (() => void) | null = null;
+  /**
+   * TV'nin son kabul ettiği izin. Bellekte de tutulur: telefona kaydedilemese veya kayıt henüz
+   * bitmemiş olsa bile yeniden bağlanınca TV'de yeni bir izin penceresi açılmaz.
+   */
+  private credentials: DeviceCredentials | null = null;
+  /** Güvenli depolamada olduğu bilinen izin. */
+  private storedCredentials: DeviceCredentials | null = null;
 
   constructor(private readonly device: Pick<SavedDevice, 'id' | 'ip'>) {}
 
@@ -115,17 +128,20 @@ export class SamsungAdapter implements TvAdapter {
     // Kendinden imzalı sertifika yalnızca yerel ağdaki cihaz için kabul edilir.
     if (checkLocalIp(this.device.ip) !== 'valid') throw new Error('Adres yerel ağda değil');
 
-    let saved: DeviceCredentials | null;
-    try {
-      saved = await loadCredentials(this.device.id);
-    } catch (cause) {
+    let saved = this.credentials;
+    if (!saved) {
+      try {
+        saved = await loadCredentials(this.device.id);
+      } catch (cause) {
+        if (signal.aborted) return;
+        // Kayıt burada silinmez: TV'nin yeniden tanınmasına kullanıcı karar verir.
+        console.error('Samsung bağlantısı: izin kaydı okunamadı', errorLabel(cause));
+        this.setState({ status: 'error', reason: 'credentials' });
+        return;
+      }
       if (signal.aborted) return;
-      // Kayıt burada silinmez: TV'nin yeniden tanınmasına kullanıcı karar verir.
-      console.error('Samsung bağlantısı: izin kaydı okunamadı', errorLabel(cause));
-      this.setState({ status: 'error', reason: 'credentials' });
-      return;
+      this.storedCredentials = saved;
     }
-    if (signal.aborted) return;
 
     let result = await this.open(saved, signal);
     if (result.status === 'tokenRejected') {
@@ -142,11 +158,16 @@ export class SamsungAdapter implements TvAdapter {
     switch (result.status) {
       case 'ready':
         this.socket = result.socket;
+        this.credentials = {
+          fingerprint: result.credentials.fingerprint,
+          // TV yeni token göndermediyse eldeki silinmez.
+          token: result.credentials.token ?? saved?.token ?? null,
+        };
         this.setState({ status: 'connected' });
         console.log(
           `Samsung bağlantısı hazır: ${Date.now() - startedAt} ms, soketin açılması ${result.openedAt - startedAt} ms`,
         );
-        if (!(await this.saveCredentials(saved, result.credentials))) {
+        if (!(await this.saveCredentials(this.credentials))) {
           // Kaydedilirken bağlantı kopmuş veya kapatılmış olabilir.
           if (this.socket === result.socket) {
             this.setState({ status: 'connected', warning: 'permissionNotSaved' });
@@ -172,12 +193,16 @@ export class SamsungAdapter implements TvAdapter {
       let openedAt = 0;
       let awaitingApproval = false;
       let settled = false;
+      /** Beklerken TV en az bir kez kapalı göründü. */
+      let seenOff = false;
+      let powerCheckTimer: ReturnType<typeof setTimeout> | undefined;
       let graceTimer: ReturnType<typeof setTimeout> | undefined;
       let approvalTimer: ReturnType<typeof setTimeout> | undefined;
 
       const settle = (result: OpenResult) => {
         if (settled) return;
         settled = true;
+        clearTimeout(powerCheckTimer);
         clearTimeout(graceTimer);
         clearTimeout(approvalTimer);
         signal.removeEventListener('abort', cancel);
@@ -192,6 +217,31 @@ export class SamsungAdapter implements TvAdapter {
         this.setState({ status: 'awaitingApproval' });
       };
 
+      /**
+       * TV token'a cevap vermedi. Kapanan TV yaklaşık 20 saniye daha soket kabul ediyor ama kanalı
+       * açmayabiliyor, bu durum izin penceresi sanılırsa yeniden denenmezdi. Bu arada açılan TV de eski
+       * sokete cevap vermeyebilir, bu yüzden bekleme boyunca bir kez kapalı görünmesi yeter.
+       */
+      const checkSilentTv = async () => {
+        await checkPower();
+        if (settled) return;
+        if (!seenOff) {
+          showApproval();
+          return;
+        }
+        console.warn('Samsung bağlantısı: TV kapalı görünüyor');
+        fail('unreachable');
+      };
+
+      /** TV beklemedeyse veya cevap vermiyorsa `seenOff` işaretlenir. Bağlantıyı kesmez. */
+      const checkPower = async () => {
+        const response = await requestDeviceInfo(this.device.ip, {
+          timeoutMs: POWER_CHECK_TIMEOUT_MS,
+          signal,
+        });
+        if (!response || isInStandby(response.body)) seenOff = true;
+      };
+
       const socket = openTvSocket({
         url: channelUrl(this.device.ip, token),
         fingerprint: saved?.fingerprint ?? null,
@@ -200,8 +250,12 @@ export class SamsungAdapter implements TvAdapter {
           fingerprint = openedFingerprint;
           openedAt = Date.now();
           approvalTimer = setTimeout(() => fail('timeout'), APPROVAL_TIMEOUT_MS);
-          if (token) graceTimer = setTimeout(showApproval, TOKEN_GRACE_MS);
-          else showApproval();
+          if (token) {
+            powerCheckTimer = setTimeout(() => void checkPower(), FIRST_POWER_CHECK_MS);
+            graceTimer = setTimeout(() => void checkSilentTv(), TOKEN_GRACE_MS);
+          } else {
+            showApproval();
+          }
         },
 
         onMessage: (text) => {
@@ -265,15 +319,14 @@ export class SamsungAdapter implements TvAdapter {
   }
 
   /** Kaydedilemezse false döner. Bağlantı yine kullanılabilir, sonraki açılışta yeniden izin istenir. */
-  private async saveCredentials(
-    saved: DeviceCredentials | null,
-    { fingerprint, token: newToken }: DeviceCredentials,
-  ): Promise<boolean> {
-    // TV yeni token göndermediyse eldeki silinmez.
-    const token = newToken ?? saved?.token ?? null;
-    if (saved?.token === token && saved.fingerprint === fingerprint) return true;
+  private async saveCredentials(credentials: DeviceCredentials): Promise<boolean> {
+    const stored = this.storedCredentials;
+    if (stored?.token === credentials.token && stored.fingerprint === credentials.fingerprint) {
+      return true;
+    }
     try {
-      await storeCredentials(this.device.id, { fingerprint, token });
+      await storeCredentials(this.device.id, credentials);
+      this.storedCredentials = credentials;
       return true;
     } catch (cause) {
       console.error('İzin kaydedilemedi:', errorLabel(cause));

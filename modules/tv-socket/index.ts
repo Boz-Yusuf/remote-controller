@@ -21,6 +21,7 @@ type TvSocketEvents = {
   onOpen(event: { id: number; fingerprint: string }): void;
   onMessage(event: { id: number; text: string }): void;
   onClose(event: { id: number; reason: TvSocketCloseReason } & TvSocketCloseDetails): void;
+  onNetworkAvailable(): void;
 };
 
 declare class TvSocketModule extends NativeModule<TvSocketEvents> {
@@ -33,6 +34,15 @@ declare class TvSocketModule extends NativeModule<TvSocketEvents> {
 const nativeModule = requireOptionalNativeModule<TvSocketModule>('TvSocket');
 
 export const isTvSocketSupported = nativeModule !== null;
+
+/**
+ * Telefon yerel bir ağa (Wi-Fi) geçince bildirir. Dinleyici eklendiğinde zaten yerel bir ağ varsa
+ * onu da bildirir. Desteklenmeyen platformda hiç bildirmez.
+ */
+export function addNetworkListener(listener: () => void): () => void {
+  const subscription = nativeModule?.addListener('onNetworkAvailable', listener);
+  return () => subscription?.remove();
+}
 
 export type TvSocketOptions = {
   /** `wss://` ile başlar. Token içerebilir, loglanmaz. */
@@ -48,7 +58,7 @@ export type TvSocketOptions = {
 export type TvSocket = {
   /** Mesaj gönderim sırasına alındıysa true döner. */
   send: (text: string) => boolean;
-  /** Bundan sonra hiçbir olay bildirilmez. */
+  /** Bundan sonra hiçbir olay bildirilmez. TV cevap vermezse soket kısa süre sonra zorla kesilir. */
   close: () => void;
 };
 

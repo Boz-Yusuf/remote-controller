@@ -16,9 +16,10 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [device, setDevice] = useState<SavedDevice | null>(null);
   const [editingDevice, setEditingDevice] = useState(false);
-  const { state, supportedKeys, keyFailed, open, ensureOpen, close, sendKey } = useTvConnection();
+  const { state, enabledKeys, keyFailed, open, ensureOpen, retry, close, sendKey } =
+    useTvConnection();
 
-  // Kumanda açılınca kayıtlı cihaza bir kez bağlanılır.
+  // Kumanda açılınca kayıtlı cihaza bağlanılır. Sonraki kopmaları bağlantının kendisi yönetir.
   useEffect(() => {
     let active = true;
     loadSavedDevice()
@@ -45,9 +46,13 @@ export default function App() {
     nextDevice: SavedDevice,
     { resetPermission }: AddDeviceOptions,
   ): Promise<ConnectionState> {
-    if (resetPermission) await deleteCredentials(nextDevice.id);
+    if (resetPermission) {
+      // Kendiliğinden bağlanan eski bağlantı, izin silinirken TV'de ayrı bir pencere açmasın.
+      close();
+      await deleteCredentials(nextDevice.id);
+    }
 
-    const result = await open(nextDevice);
+    const result = await open(nextDevice, { retry: false });
     if (result.status !== 'connected') return result;
 
     try {
@@ -98,10 +103,10 @@ export default function App() {
       <RemoteScreen
         deviceName={device.name}
         connectionState={state}
-        supportedKeys={supportedKeys}
+        enabledKeys={enabledKeys}
         keyFailed={keyFailed}
         onKey={sendKey}
-        onRetry={() => void open(device)}
+        onRetry={() => retry(device)}
         onResetPermission={() => void resetPermission(device)}
         onPressDevice={() => setEditingDevice(true)}
       />

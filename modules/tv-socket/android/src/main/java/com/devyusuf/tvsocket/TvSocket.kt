@@ -1,8 +1,10 @@
 package com.devyusuf.tvsocket
 
+import android.util.Log
 import java.io.IOException
 import java.net.ProtocolException
 import java.net.Proxy
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HostnameVerifier
@@ -55,6 +57,9 @@ internal class TvSocket(
      * [details] loglanabilir: hata metni adresi ve token'ı içerebildiği için yer almaz.
      */
     fun onClose(reason: CloseReason, details: CloseDetails)
+
+    /** Ağ soketi tamamen kapandı. [close] veya [cancel] çağrıldıysa da bildirilir. */
+    fun onReleased()
   }
 
   private val trustManager = DeviceTrustManager(expectedFingerprint)
@@ -62,6 +67,9 @@ internal class TvSocket(
 
   @Volatile
   private var opened = false
+
+  @Volatile
+  private var released = false
 
   @Volatile
   private var webSocket: WebSocket? = null
@@ -82,9 +90,39 @@ internal class TvSocket(
   /** Mesaj gönderim sırasına alındıysa true döner. TV'ye ulaştığı anlamına gelmez. */
   fun send(text: String): Boolean = !finished.get() && webSocket?.send(text) == true
 
+  /**
+   * Sıradaki tuşlar gidebilsin diye önce düzgün kapatır. TV cevap vermezse soket kısa süre sonra
+   * zorla kesilir, OkHttp kendisi 60 saniye beklerdi. Süre burada tutulur, çünkü uygulama arka
+   * plandayken JS zamanlayıcıları çalışmaz.
+   */
   fun close() {
+    if (!opened) {
+      cancel()
+      return
+    }
     finished.set(true)
-    if (opened) webSocket?.close(NORMAL_CLOSURE, null) else webSocket?.cancel()
+    webSocket?.close(NORMAL_CLOSURE, null)
+    closeTimer.schedule(
+      {
+        if (!released) {
+          Log.i(TAG, "TV kapatmaya cevap vermedi, soket zorla kapatılıyor")
+          cancel()
+        }
+      },
+      FORCE_CLOSE_DELAY_MS,
+      TimeUnit.MILLISECONDS,
+    )
+  }
+
+  /** Beklemeden keser. Gönderilmemiş mesajlar kaybolur. */
+  fun cancel() {
+    finished.set(true)
+    webSocket?.cancel()
+  }
+
+  private fun release() {
+    released = true
+    listener.onReleased()
   }
 
   private fun finish(reason: CloseReason, details: CloseDetails = CloseDetails()) {
@@ -115,9 +153,12 @@ internal class TvSocket(
       finish(CloseReason.CLOSED, CloseDetails(closeCode = code))
     }
 
+    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = release()
+
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
       val httpStatus = response?.code?.takeIf { it != SWITCHING_PROTOCOLS }
       finish(closeReasonOf(t), CloseDetails(cause = t.javaClass.simpleName, httpStatus = httpStatus))
+      release()
     }
   }
 
@@ -130,6 +171,8 @@ internal class TvSocket(
   }
 
   private companion object {
+    const val TAG = "TvSocket"
+    const val FORCE_CLOSE_DELAY_MS = 1_000L
     const val NORMAL_CLOSURE = 1000
     const val SWITCHING_PROTOCOLS = 101
 
@@ -139,6 +182,10 @@ internal class TvSocket(
      */
     const val PING_INTERVAL_SECONDS = 5L
     const val UNACKNOWLEDGED_DATA_TIMEOUT_MS = 5_000
+
+    val closeTimer = Executors.newSingleThreadScheduledExecutor { task ->
+      Thread(task, "TvSocketClose").apply { isDaemon = true }
+    }
 
     // İş parçacıkları bağlantılar arasında paylaşılır, sertifika ayarları paylaşılmaz.
     val baseClient: OkHttpClient = OkHttpClient.Builder()

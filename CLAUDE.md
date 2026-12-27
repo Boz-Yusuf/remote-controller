@@ -9,7 +9,7 @@ Hedef değerler (gerçek telefonda ölçülür):
 - Kayıtlı cihaza bağlanma: 1 saniyenin altında
 - Tuşa basınca komutun gönderilmesi: 100 ms'nin altında
 
-**Şu anki aşama:** Aşama 1
+**Şu anki aşama:** Aşama 2
 
 ## Teknolojiler
 
@@ -87,6 +87,7 @@ interface TvAdapter {
 src/
   adapters/
     TvAdapter.ts      # ortak arayüz ve tipler
+    TvConnection.ts   # tek bağlantı, yeniden bağlanma, bekleyen tuş (markayı bilmez)
     samsung/          # Samsung protokolü ve tuş kodları
   screens/
   components/
@@ -108,7 +109,7 @@ Kurallar:
 - Şimdilik cihaz yalnızca IP yazarak eklenir. Otomatik bulma gelince aynı ekranda bulunan cihazlar listelenir, IP girişi "TV'm listede yok" altında yedek yol olarak kalır.
 - İki ekleme yolu da aynı bağlantı akışını kullanır: bağlan, TV'de izin bekle, cihazı kaydet, kumandayı aç.
 - Birden fazla cihaz desteği gelince cihaz, kumandanın üstündeki ada dokununca alttan açılan panelden değiştirilir. Ayrı bir "Cihazlarım" ana ekranı yapılmaz.
-- Bağlantı yokken kumanda tuşları soluk ve pasiftir. Sahte "Bağlı" durumu gösterilmez.
+- Bağlantı yokken kumanda tuşları soluk ve pasiftir. Yalnızca "Bağlanıyor…" sırasında üç ses tuşu basılabilir. Sahte "Bağlı" durumu gösterilmez.
 - Ses seviyesi sayı olarak gösterilmez, monitörün bu bilgiyi gönderdiği doğrulanmadı.
 - Sessiz tuşunun yazısı tahminle değiştirilmez. TV'nin bildirdiği duruma göre değişmesi `docs/gelecek-ozellikler.txt` içinde.
 
@@ -118,6 +119,24 @@ Kurallar:
 
 - `remote-controller-design.html` ve `remove-controller-design.png`: kumanda ekranı
 - `add-device-screen.html` ve `add-device-screen.png`: cihaz ekle ekranının üç hali (form, hatalı adres, TV'de izin bekleniyor)
+
+## Yeniden bağlanma
+
+Kurallar `src/adapters/TvConnection.ts` içindedir, adaptörler kendiliğinden yeniden bağlanmaz.
+
+- Uygulama arka plana geçince veya ekran kapanınca bağlantıyı biz kapatırız. Arka planda deneme yapılmaz.
+- Uygulama öne gelince eski sokete güvenilmez, hemen yeni bağlantı açılır.
+- Kopunca hemen, sonra 1, 2 ve 4 saniye arayla toplam 4 deneme yapılır, olmazsa "Tekrar dene" görünür. İlk açılış ve öne gelme de aynı diziyi kullanır. Dizi ancak bağlantı 10 saniye açık kaldıysa baştan başlar.
+- Dizi bitince uygulama önde kaldıkça 10 saniyede bir sessizce denenir: ekranda hata ve "Tekrar dene" kalır, tuşlar pasiftir. Böylece sonradan açılan TV'ye dokunmadan bağlanılır.
+- Uygulama açıkken telefon Wi-Fi'a dönünce denemeler bitmiş olsa bile dizi hemen baştan başlar. `modules/tv-socket` varsayılan ağı izler (`LocalNetworkMonitor.kt`), mobil veriye geçiş bildirilmez.
+- `denied`, `certificate`, `credentials`, `unsupported` ve `timeout` hatalarında kendiliğinden denenmez, uygulama öne gelince veya ağ dönünce de.
+- **TV'de izin beklenirken biten deneme kendiliğinden yenilenmez**, yoksa TV'de pencere tekrar tekrar açılır. Beklerken uygulama arka plana geçerse `timeout` gösterilir, yeni pencere ancak kullanıcı dokununca açılır.
+- Bilinen istisna: geçersiz token 3 saniye sonra anlaşılıyor. Bu sürede kopma olur veya uygulamadan çıkıp dönülürse ikinci bir pencere açılabilir.
+- Token'a 3 saniye cevap gelmezse TV'nin açık olup olmadığına bakılır (`PowerState`, 0,5 ve 3 saniyede). Beklemedeyse veya cevap vermiyorsa izin penceresi sanılmaz, `unreachable` sayılır ve yeniden denenir.
+- Cihaz ekle ekranında ilk bağlantı bir kez denenir.
+- Bağlanırken basılan son ses tuşu en fazla 3 saniye bekletilir ve bağlanınca bir kez gönderilir. Geç gitmesi şaşırtacak tuşlar (açma/kapama gibi) bekletilmez.
+- Alınan izin adaptörün belleğinde de tutulur, telefona kaydedilemese bile yeniden bağlanınca pencere açılmaz.
+- Soket önce düzgün kapatılır, TV 1 saniyede cevap vermezse zorla kesilir. Süre Kotlin'dedir, çünkü React Native arka planda JS zamanlayıcılarını durdurur. Yeni bağlantı açılırken kapanmakta olan soketler beklenmeden kesilir.
 
 ## Kayıtlı cihazlar
 
@@ -141,6 +160,7 @@ type SavedDevice = { id: string; name: string; brand: 'samsung'; ip: string };
 Mac'ten `curl` ve `wscat` ile denendi (Aralık 2026):
 
 - `http://<IP>:8001/api/v2/` cihaz bilgisini JSON olarak döndürüyor. iOS simülatöründe uygulamadan da okundu: `device.id` `uuid:` ile başlıyor, `device.name` HTML kaçışlı geliyor (`&quot;`), `device.type` içinde "Samsung" geçiyor.
+- Aynı cevapta `PowerState` var: açıkken `on`. Kapatılınca yaklaşık 20 saniye `standby` dönüyor ve 8002 portu açık kalıyor. Bu sürede `ms.channel.connect` çoğunlukla geliyor, bir denemede gelmedi. Sonra monitör ağdan tamamen çıkıyor.
 - Aynı cevapta `TokenAuthSupport` true dönüyor, yani monitör token ile bağlantıyı destekliyor.
 - `device.id` uygulamada cihazın kimliği olarak kullanılıyor.
 - `wss://<IP>:8002/api/v2/channels/samsung.remote.control?name=<base64 uygulama adı>` adresine, sertifika doğrulaması kapatılarak bağlanılıyor.
@@ -166,8 +186,27 @@ Gerçek telefonda denendi (Galaxy S24, Android 17, geliştirme sürümü, Aralı
 - İzin, token ve üç ses tuşu çalışıyor. Uygulama yeniden açılınca izin istenmeden bağlanılıyor.
 - Soket 50-200 ms'de açılıyor. Monitöre son saniyelerde bağlanılmışsa toplam bağlanma 220-340 ms sürüyor.
 - Son bağlantının üzerinden yaklaşık 20 saniye veya daha fazla geçmişse toplam 1,5-1,7 saniye sürüyor. Fark, monitörün `ms.channel.connect` göndermesini beklemekle geçiyor. 1 saniye hedefi bu durumda tutmuyor.
-- Telefonun ekranı kapanınca açık bağlantı `SocketException` ile kopuyor. Ekran açılınca kullanıcı "Tekrar dene"ye dokunmalı, otomatik yeniden bağlanma Aşama 2'de.
+- Telefonun ekranı kapanınca açık bağlantı `SocketException` ile kopuyordu. Artık bağlantıyı biz kapatıyoruz (bkz. "Yeniden bağlanma").
 - Release sürümü de telefona kuruldu ve monitöre bağlandı: ses tuşları, kapatıp açma ve kısa süre alta alıp dönme sorunsuz (kullanıcı denemesi, süre ölçülmedi). Ekran kendiliğinden kapanınca bağlantı burada da kopuyor.
+
+Otomatik yeniden bağlanma, Android sanal cihazında **sahte TV sunucusuyla** denendi (release sürümü, Aralık 2026):
+
+- Alta alma, ekranı kapatma, kopma, ağın kesilmesi, izin beklerken ekranın kapanması ve tuş bekletme kurallara uygun çalışıyor.
+- TV kapatma mesajına cevap vermeyince soket 1 saniyede zorla kapanıyor.
+- Denemeler bittikten sonra açılan TV'ye dokunmadan bağlanılıyor, ekran kapalıyken deneme yapılmıyor.
+
+Galaxy S24 ve gerçek monitörle denendi:
+
+- 2-10 saniye altta kalıp dönünce yeniden bağlanma 190-210 ms sürdü (4 deneme), izin istenmedi.
+- Monitöre en az 25 saniye bağlanılmamışsa veya önceki bağlantı uzun süre açık kalmışsa 1,4 ve 2,1 saniye sürdü (birer deneme).
+- Ekran 5 saniye kapalı kalınca bağlanma 195 ms, yaklaşık 1 dakika kapalı kalınca 1,5 saniye sürdü.
+- Bağlanırken basılan ses tuşu bağlanınca bir kez gitti (kullanıcı denemesi).
+- Wi-Fi kapatılınca kopma hemen fark edildi, dört denemeden sonra "Tekrar dene" çıktı.
+- Wi-Fi dönünce ve monitör sonradan açılınca dokunmadan bağlandı (kullanıcı denemesi).
+- Monitör kapatıldıktan sonra uygulama 20-30 saniye "Bağlı" gösterebiliyor: monitör yaklaşık 20 saniye bağlantıları onaylıyor, ağdan çıkınca kopmanın fark edilmesi 10 saniyeye kadar sürüyor.
+- Monitör ağdan çıkmışken dört deneme yapılıp "TV'ye ulaşılamadı" gösterildi. Monitör açılınca öne gelen uygulama 1,6 saniyede bağlandı.
+- İzin penceresi açıkken telefonun ekranı kapanınca (bağlantı kapanıyor) monitördeki pencere kapanmıyor. Dönünce "TV'de izin verilmedi" yazdı, kendiliğinden denenmedi ve yeni pencere çıkmadı. "Tekrar dene" 8,7 saniyede bağladı, bu süre yeniden onay beklendiğini düşündürüyor.
+- Kapalı TV'yi izin penceresinden ayırma yalnızca sahte TV'yle görüldü.
 
 ### Bağlantı kuralları
 
@@ -196,13 +235,14 @@ Gerçek telefonda denendi (Galaxy S24, Android 17, geliştirme sürümü, Aralı
 
 Topluluk bilgisine dayanır, gerçek cihazda denenmelidir.
 
+- Bağlantı kapandıktan sonra, açık kalan izin penceresinde verilen iznin geçerli olup olmadığı
 - Diğer tuş kodları: `KEY_POWER`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`
 
 ### Bilinen riskler
 
 - **Sertifika:** 8002 portu kendinden imzalı sertifika kullanır. React Native'in yerleşik WebSocket'i bunu büyük ihtimalle reddeder. Bu yüzden OkHttp kullanan küçük bir Kotlin Expo modülü (`modules/tv-socket`) yazıldı. İlk bağlantıda sertifikanın parmak izi kaydedilir, sonra yalnızca o sertifika kabul edilir. İstisna yalnızca kullanıcının eklediği yerel cihaza uygulanır, tüm uygulamada doğrulama kapatılmaz.
 - **Şifresiz trafik:** Android varsayılan olarak `http://` ve `ws://` isteklerini engelleyebilir. Yapılandırma gerekebilir.
-- **Yerel ağ izni:** Yeni Android sürümleri yerel ağa erişim için ayrı izin isteyebilir. Hedef SDK seçilirken güncel belgelerden kontrol edilir.
+- **Yerel ağ izni:** Android 17'de `ACCESS_LOCAL_NETWORK` izni var. Hedef SDK 36 iken sanal cihazda ve telefonda verilmiş görünüyor. Sanal cihazda geri alınmış haldeyken uygulama yalnızca zaman aşımı gördü. Hedef SDK seçilirken güncel belgelerden kontrol edilir.
 - **Açma:** Cihaz tamamen kapalıyken WebSocket çalışmayabilir. Açmak için Wake-on-LAN gerekebilir.
 - **IP değişimi:** Modem cihaza yeni IP verebilir. Kayıtlı IP'ye ulaşılamazsa kullanıcıya anlaşılır mesaj gösterilir.
 
@@ -214,7 +254,7 @@ Topluluk bilgisine dayanır, gerçek cihazda denenmelidir.
 - [x] Monitöre bağlanılıyor ve token alınıyor
 - [x] Ses açma komutu monitörde çalışıyor
 
-### Aşama 1: İskelet (şu anki aşama)
+### Aşama 1: İskelet (tamamlandı)
 
 - [x] Expo projesi ve development build Android telefonda çalışıyor
 - [x] Kumanda ekranı görsel olarak hazır (yalnızca üç ses tuşu aktif, diğerleri soluk)
@@ -225,13 +265,12 @@ Topluluk bilgisine dayanır, gerçek cihazda denenmelidir.
 
 Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara geçilmez. Kumanda ve cihaz ekle ekranlarının görsel olarak önden yapılması bilinçli bir istisnadır, başka ekran eklenmez.
 
-### Aşama 2: Kullanılabilir kumanda
+### Aşama 2: Kullanılabilir kumanda (şu anki aşama)
 
-- [ ] Bağlantı koptuğunda ve uygulama öne geldiğinde otomatik yeniden bağlanma. Aynı işte:
-  - Uygulama arka plana geçince bağlantı kapatılsın. Şimdi Android süreci dondurana kadar soket ve ping'ler sürüyor.
-  - Kapatılan soket, TV kapatma mesajına cevap vermezse 60 saniyeye kadar açık kalabiliyor ve `OnDestroy` ona ulaşamıyor. Kısa süre sonra zorla kapatılsın.
-  - Ping aralığını ve `TCP_USER_TIMEOUT` süresini 5 saniyenin altına indirmek yeniden ölçülsün.
+- [x] Bağlantı koptuğunda, uygulama öne geldiğinde ve ağ döndüğünde otomatik yeniden bağlanma
+- [ ] Ping aralığını ve `TCP_USER_TIMEOUT` süresini 5 saniyenin altına indirmek yeniden ölçülsün
 - [ ] Tüm temel tuşlar
+- [ ] Monitör kapalıyken "Bağlı" yerine "TV kapalı" (`PowerState`), açma/kapama tuşuyla birlikte
 - [ ] Anlaşılır hata mesajları
 - [ ] Ağdaki cihazları otomatik bulma (SSDP / mDNS)
 - [ ] Cihaz ekle ekranında bulunan cihazlar listesi, IP girişi "TV'm listede yok" altında
