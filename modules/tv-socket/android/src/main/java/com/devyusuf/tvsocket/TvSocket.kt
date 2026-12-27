@@ -30,6 +30,16 @@ internal enum class CloseReason(val value: String) {
   UNKNOWN("unknown"),
 }
 
+/** Kapanmanın loglanabilir ayrıntısı. Hata metni ve TV'nin kapatma metni bilerek taşınmaz. */
+internal class CloseDetails(
+  /** Hata sınıfının adı. */
+  val cause: String? = null,
+  /** TV'nin gönderdiği WebSocket kapatma kodu. */
+  val closeCode: Int? = null,
+  /** TV WebSocket'e geçmeyi kabul etmediyse HTTP durum kodu. */
+  val httpStatus: Int? = null,
+)
+
 /** Tek bir TV'ye tek bir WebSocket bağlantısı. Kapandıktan sonra yeniden kullanılmaz. */
 internal class TvSocket(
   private val url: HttpUrl,
@@ -42,9 +52,9 @@ internal class TvSocket(
 
     /**
      * Bağlantı başına en fazla bir kez çağrılır. [close] çağrıldıysa hiç çağrılmaz.
-     * [cause] yalnızca hata sınıfının adıdır: hata metni adresi ve token'ı içerebilir.
+     * [details] loglanabilir: hata metni adresi ve token'ı içerebildiği için yer almaz.
      */
-    fun onClose(reason: CloseReason, cause: String?)
+    fun onClose(reason: CloseReason, details: CloseDetails)
   }
 
   private val trustManager = DeviceTrustManager(expectedFingerprint)
@@ -77,8 +87,8 @@ internal class TvSocket(
     if (opened) webSocket?.close(NORMAL_CLOSURE, null) else webSocket?.cancel()
   }
 
-  private fun finish(reason: CloseReason, cause: String?) {
-    if (finished.compareAndSet(false, true)) listener.onClose(reason, cause)
+  private fun finish(reason: CloseReason, details: CloseDetails = CloseDetails()) {
+    if (finished.compareAndSet(false, true)) listener.onClose(reason, details)
   }
 
   private val socketListener = object : WebSocketListener() {
@@ -90,7 +100,7 @@ internal class TvSocket(
         finished.get() -> webSocket.cancel()
         fingerprint == null -> {
           webSocket.cancel()
-          finish(CloseReason.CERTIFICATE, null)
+          finish(CloseReason.CERTIFICATE)
         }
         else -> listener.onOpen(fingerprint)
       }
@@ -102,11 +112,12 @@ internal class TvSocket(
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
       webSocket.close(NORMAL_CLOSURE, null)
-      finish(CloseReason.CLOSED, null)
+      finish(CloseReason.CLOSED, CloseDetails(closeCode = code))
     }
 
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-      finish(closeReasonOf(t), t.javaClass.simpleName)
+      val httpStatus = response?.code?.takeIf { it != SWITCHING_PROTOCOLS }
+      finish(closeReasonOf(t), CloseDetails(cause = t.javaClass.simpleName, httpStatus = httpStatus))
     }
   }
 
@@ -120,12 +131,21 @@ internal class TvSocket(
 
   private companion object {
     const val NORMAL_CLOSURE = 1000
+    const val SWITCHING_PROTOCOLS = 101
+
+    /**
+     * Cevapsız ping bir sonraki ping'de anlaşılır, yani kopma en geç iki aralıkta fark edilir.
+     * Kısaltmak kopmayı erken gösterir ama yavaş cevap veren TV'de sağlam bağlantıyı da koparabilir.
+     */
+    const val PING_INTERVAL_SECONDS = 5L
+    const val UNACKNOWLEDGED_DATA_TIMEOUT_MS = 5_000
 
     // İş parçacıkları bağlantılar arasında paylaşılır, sertifika ayarları paylaşılmaz.
     val baseClient: OkHttpClient = OkHttpClient.Builder()
       // Adres ve sertifika el sıkışması dahil soketin açılma süresi. Açıldıktan sonra uygulanmaz.
       .callTimeout(5, TimeUnit.SECONDS)
-      .pingInterval(10, TimeUnit.SECONDS)
+      .pingInterval(PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
+      .socketFactory(TvSocketFactory(UNACKNOWLEDGED_DATA_TIMEOUT_MS))
       .proxy(Proxy.NO_PROXY)
       .followRedirects(false)
       .followSslRedirects(false)

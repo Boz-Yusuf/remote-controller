@@ -16,12 +16,14 @@ import {
 import { findDevice } from '../adapters/findDevice';
 import type { ConnectionError, ConnectionState } from '../adapters/TvAdapter';
 import { Button } from '../components/Button';
+import { confirmPermissionReset } from '../components/confirmPermissionReset';
 import { deniedHelp } from '../components/connectionHelp';
 import { Icon } from '../components/Icon';
 import { TvApprovalImage } from '../components/TvApprovalImage';
 import { DESIGN_WIDTH, MAX_FONT_SCALE, useScreenLayout } from '../components/useScreenLayout';
 import type { SavedDevice } from '../storage/savedDevice';
 import { colors, fontFamily } from '../theme';
+import { errorLabel } from '../utils/errorLabel';
 import { checkLocalIp, normalizeIpInput } from '../utils/localIp';
 
 export type AddDeviceOptions = {
@@ -60,6 +62,7 @@ const connectionErrors: Record<ConnectionError, string> = {
   timeout: "TV'de izin verilmedi. Tekrar dene ve TV'de çıkan pencereyi onayla.",
   certificate:
     "Bu TV'nin güvenlik bilgisi değişmiş. TV'nin kendi TV'n olduğundan eminsen tekrar Bağlan'a bas, TV'de yeniden izin istenecek.",
+  credentials: "Bu TV'nin telefondaki izin kaydı okunamadı. Tekrar dene veya izni sıfırla.",
   unsupported: 'Bu platformda henüz desteklenmiyor.',
   unknown: 'Bağlantı kurulamadı. Tekrar dene.',
 };
@@ -127,7 +130,8 @@ export function AddDeviceScreen({
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
   }
 
-  async function handleConnect() {
+  /** `resetDeviceId`, kullanıcının iznini sıfırlamayı onayladığı cihazdır. */
+  async function connect(resetDeviceId?: string) {
     if (checking) return;
 
     const check = checkLocalIp(ip);
@@ -149,15 +153,19 @@ export function AddDeviceScreen({
         return;
       }
 
-      const resetPermission = changedCertificateIp.current === ip;
+      const resetPermission =
+        changedCertificateIp.current === ip || resetDeviceId === result.device.id;
       changedCertificateIp.current = null;
       const connection = await onDeviceFound(result.device, { resetPermission });
       if (controller.signal.aborted || connection.status !== 'error') return;
 
       if (connection.reason === 'certificate') changedCertificateIp.current = ip;
       showError(connectionErrors[connection.reason]);
+      if (connection.reason === 'credentials') {
+        confirmPermissionReset({ onReset: () => void connect(result.device.id) });
+      }
     } catch (cause) {
-      console.error('Cihaz kaydedilemedi:', cause);
+      console.error('Cihaz kaydedilemedi:', errorLabel(cause));
       showError('Cihaz kaydedilemedi. Tekrar dene.');
     } finally {
       setChecking(false);
@@ -242,7 +250,7 @@ export function AddDeviceScreen({
               setIp(normalizeIpInput(text));
               setError('');
             }}
-            onSubmitEditing={handleConnect}
+            onSubmitEditing={() => void connect()}
             placeholder="192.168.1.20"
             placeholderTextColor={colors.textPlaceholder}
             selectionColor={colors.accent}
@@ -265,7 +273,7 @@ export function AddDeviceScreen({
         >
           <Button
             label={connectLabel}
-            onPress={handleConnect}
+            onPress={() => void connect()}
             disabled={checking}
             variant="accent"
             style={[styles.action, styles.connect]}

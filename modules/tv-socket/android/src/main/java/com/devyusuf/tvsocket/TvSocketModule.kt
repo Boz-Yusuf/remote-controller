@@ -50,9 +50,18 @@ class TvSocketModule : Module() {
       sendEvent("onMessage", mapOf("id" to id, "text" to text))
     }
 
-    override fun onClose(reason: CloseReason, cause: String?) {
+    override fun onClose(reason: CloseReason, details: CloseDetails) {
       sockets.remove(id)
-      sendEvent("onClose", mapOf("id" to id, "reason" to reason.value, "cause" to cause))
+      sendEvent(
+        "onClose",
+        mapOf(
+          "id" to id,
+          "reason" to reason.value,
+          "cause" to details.cause,
+          "closeCode" to details.closeCode,
+          "httpStatus" to details.httpStatus,
+        ),
+      )
     }
   }
 

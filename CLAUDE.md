@@ -55,14 +55,17 @@ type ConnectionError =
   | 'denied'        // kullanıcı TV'de izin vermedi
   | 'timeout'       // izin penceresi veya bağlantı zaman aşımına uğradı
   | 'certificate'   // sertifika kabul edilmedi veya değişti
+  | 'credentials'   // telefondaki izin kaydı okunamadı
   | 'unsupported'   // bu platformda henüz desteklenmiyor
   | 'unknown';
+
+type ConnectionWarning = 'permissionNotSaved'; // sonraki açılışta yeniden izin istenir
 
 type ConnectionState =
   | { status: 'disconnected' }
   | { status: 'connecting' }
   | { status: 'awaitingApproval' }
-  | { status: 'connected' }
+  | { status: 'connected'; warning?: ConnectionWarning }
   | { status: 'error'; reason: ConnectionError };
 
 interface TvAdapter {
@@ -71,7 +74,7 @@ interface TvAdapter {
   /** Deneme bitince tamamlanır. Reddedilmez, sonuç `onStateChange` ile bildirilir. */
   connect(): Promise<void>;
   disconnect(): void;
-  /** TV bağlı değilse veya tuş gönderilemezse reddedilir. */
+  /** TV bağlı değilse veya tuş gönderilemezse `KeySendError` ile reddedilir. */
   sendKey(key: RemoteKey): Promise<void>;
   /** Dinleyici eklenince şimdiki durumla hemen çağrılır. */
   onStateChange(listener: (state: ConnectionState) => void): () => void;
@@ -126,6 +129,8 @@ type SavedDevice = { id: string; name: string; brand: 'samsung'; ip: string };
 - Token bu kayda konmaz, güvenli depolamada (`expo-secure-store`) tutulur.
 - Cihaz IP ile değil, değişmeyen kimliğiyle tanınır, çünkü IP değişebilir. Samsung'da kimlik `/api/v2/` cevabındaki `device.id` alanından alınır. Monitör yeniden başlayınca aynı kaldığı henüz doğrulanmadı.
 - Token geçersizse uygulama takılıp kalmaz, yeniden izin ister.
+- İzin kaydı (token ve parmak izi) okunamazsa bir kez daha denenir. Yine olmazsa `credentials` hatası gösterilir, kayıt yalnızca kullanıcı "İzni sıfırla"ya dokunursa silinir. Kaydın kaybolduğunu anlamak için normal depoda gizli bilgi içermeyen bir işaret (`hasCredentials.<kimlik>`) tutulur.
+- TV yeni token göndermezse kayıtlı token'ın üstüne boş değer yazılmaz.
 - Cihaz silinince token'ı da silinir.
 - Veriler yalnızca telefonda durur, sunucuya gönderilmez.
 
@@ -162,6 +167,7 @@ Gerçek telefonda denendi (Galaxy S24, Android 17, geliştirme sürümü, Aralı
 - Soket 50-200 ms'de açılıyor. Monitöre son saniyelerde bağlanılmışsa toplam bağlanma 220-340 ms sürüyor.
 - Son bağlantının üzerinden yaklaşık 20 saniye veya daha fazla geçmişse toplam 1,5-1,7 saniye sürüyor. Fark, monitörün `ms.channel.connect` göndermesini beklemekle geçiyor. 1 saniye hedefi bu durumda tutmuyor.
 - Telefonun ekranı kapanınca açık bağlantı `SocketException` ile kopuyor. Ekran açılınca kullanıcı "Tekrar dene"ye dokunmalı, otomatik yeniden bağlanma Aşama 2'de.
+- Release sürümü de telefona kuruldu ve monitöre bağlandı: ses tuşları, kapatıp açma ve kısa süre alta alıp dönme sorunsuz (kullanıcı denemesi, süre ölçülmedi). Ekran kendiliğinden kapanınca bağlantı burada da kopuyor.
 
 ### Bağlantı kuralları
 
@@ -181,6 +187,9 @@ Gerçek telefonda denendi (Galaxy S24, Android 17, geliştirme sürümü, Aralı
 }
 ```
 
+- Normal kapanma token hatası sayılmaz, izin penceresi yeniden açılmaz.
+- Bağlandıktan sonra gelen `ms.channel.unauthorized` bağlantıyı kapatır ve `denied` gösterir. Ancak bağlıyken izin monitörün Cihaz Listesi'nden kaldırılınca uygulama bunu fark etmedi: durum "Bağlı" kaldı, tuşlar monitörde etkisizdi (Aralık 2026). Uygulama bu durumu şimdilik gösteremiyor.
+- Ping aralığı ve `TCP_USER_TIMEOUT` 5 saniyedir, kopma en geç yaklaşık 10 saniyede fark edilir. `TCP_USER_TIMEOUT` yalnızca Android 8 ve üstünde uygulanır. Kısa kesintide basılan tuşlar ağ dönünce yine topluca gidebilir.
 - Monitör tuş komutuna cevap mesajı göndermeyebilir. Cevap gelmemesi tek başına hata sayılmaz.
 
 ### Henüz doğrulanmayanlar
@@ -218,7 +227,10 @@ Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara ge�
 
 ### Aşama 2: Kullanılabilir kumanda
 
-- [ ] Bağlantı koptuğunda ve uygulama öne geldiğinde otomatik yeniden bağlanma
+- [ ] Bağlantı koptuğunda ve uygulama öne geldiğinde otomatik yeniden bağlanma. Aynı işte:
+  - Uygulama arka plana geçince bağlantı kapatılsın. Şimdi Android süreci dondurana kadar soket ve ping'ler sürüyor.
+  - Kapatılan soket, TV kapatma mesajına cevap vermezse 60 saniyeye kadar açık kalabiliyor ve `OnDestroy` ona ulaşamıyor. Kısa süre sonra zorla kapatılsın.
+  - Ping aralığını ve `TCP_USER_TIMEOUT` süresini 5 saniyenin altına indirmek yeniden ölçülsün.
 - [ ] Tüm temel tuşlar
 - [ ] Anlaşılır hata mesajları
 - [ ] Ağdaki cihazları otomatik bulma (SSDP / mDNS)
@@ -239,6 +251,10 @@ Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara ge�
 - [ ] Android paket adı (tire içeremez, yayından sonra değiştirilemez)
 - [ ] Mağaza sayfası ve gizlilik politikası
 
+### Sonraya bırakılan düzeltmeler
+
+- Yeni cihaz bağlanır ama cihaz kaydı yazılamazsa (`App.tsx`, `storeSavedDevice`) izin kaydı güvenli depolamada sahipsiz kalıyor.
+
 ### Sonraya bırakılan fikirler
 
 - Kızılötesi: yalnızca IR vericisi olan Android telefonlarda, eski TV'ler ve kapalı TV'yi açmak için.
@@ -250,4 +266,5 @@ Ses açma tuşu uygulamadan, gerçek telefonda çalışmadan diğer tuşlara ge�
 - Cihazda denenmemiş bir şey için "çalışıyor" denmez, neyin test edilmesi gerektiği söylenir.
 - Bağlantı hataları sessizce yutulmaz. Durum kullanıcıya gösterilir ve loglanır.
 - Token'lar loglara yazılmaz ve repoya eklenmez. Gerçek IP adresleri de repoya yazılmaz.
+- IP adresi ve cihaz kimliği de loglanmaz. Hata nesnesi veya metni doğrudan yazılmaz, `errorLabel` ile yalnızca adı ve kodu yazılır.
 - Cihazda yeni bir şey doğrulanınca bu dosyadaki ilgili not güncellenir.

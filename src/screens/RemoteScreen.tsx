@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { ConnectionError, ConnectionState, RemoteKey } from '../adapters/TvAdapter';
+import { confirmPermissionReset } from '../components/confirmPermissionReset';
 import { deniedHelp } from '../components/connectionHelp';
 import { Icon, type IconName } from '../components/Icon';
 import { RemoteButton } from '../components/RemoteButton';
@@ -13,8 +14,12 @@ type RemoteScreenProps = {
   connectionState: ConnectionState;
   /** Bağlıyken yalnızca bu tuşlar aktiftir. */
   supportedKeys: ReadonlySet<RemoteKey>;
+  /** Son basılan tuş gönderilemedi. */
+  keyFailed: boolean;
   onKey: (key: RemoteKey) => void;
   onRetry: () => void;
+  /** Kayıtlı izni siler ve TV'de yeniden izin ister. */
+  onResetPermission: () => void;
   onPressDevice: () => void;
 };
 
@@ -31,6 +36,7 @@ const errorTexts: Record<ConnectionError, string> = {
   denied: 'TV izin vermedi',
   timeout: 'TV’de izin verilmedi',
   certificate: 'TV’nin güvenlik bilgisi değişmiş',
+  credentials: 'Kayıtlı izin okunamadı',
   unsupported: 'Bu platformda henüz desteklenmiyor',
   unknown: 'Bağlanılamadı',
 };
@@ -51,8 +57,10 @@ export function RemoteScreen({
   deviceName,
   connectionState,
   supportedKeys,
+  keyFailed,
   onKey,
   onRetry,
+  onResetPermission,
   onPressDevice,
 }: RemoteScreenProps) {
   const { paddingTop, paddingBottom, scale } = useScreenLayout(MIN_CONTENT_HEIGHT);
@@ -60,9 +68,20 @@ export function RemoteScreen({
 
   const status = statusViews[connectionState.status];
   const error = connectionState.status === 'error' ? connectionState.reason : null;
-  const statusText = error ? errorTexts[error] : status.text;
+  const warning = connectionState.status === 'connected' ? connectionState.warning : undefined;
+  const showKeyFailed = connectionState.status === 'connected' && keyFailed;
+  const statusText = getStatusText();
   const canRetry =
     connectionState.status === 'disconnected' || (error !== null && error !== 'unsupported');
+
+  const canPressStatus = canRetry || warning !== undefined;
+
+  function getStatusText() {
+    if (error) return errorTexts[error];
+    if (showKeyFailed) return 'Tuş gönderilemedi';
+    if (warning === 'permissionNotSaved') return `${status.text} · İzin kaydedilemedi`;
+    return status.text;
+  }
 
   const isDisabled = (key: RemoteKey) =>
     connectionState.status !== 'connected' || !supportedKeys.has(key);
@@ -75,7 +94,15 @@ export function RemoteScreen({
 
   // Yeniden denemenin tek başına çözmediği hatalarda önce ne yapılacağı anlatılır.
   function handlePressStatus() {
-    if (error === 'denied') {
+    if (warning === 'permissionNotSaved') {
+      Alert.alert(
+        'İzin kaydedilemedi',
+        'Kumandayı şimdi kullanabilirsin, ama uygulamayı yeniden açtığında TV’de tekrar izin istenebilir.',
+        [{ text: 'Tamam' }],
+      );
+    } else if (error === 'credentials') {
+      confirmPermissionReset({ onReset: onResetPermission, onRetry });
+    } else if (error === 'denied') {
       Alert.alert('TV izin vermedi', deniedHelp, [
         { text: 'Kapat', style: 'cancel' },
         { text: 'Tekrar dene', onPress: onRetry },
@@ -116,14 +143,24 @@ export function RemoteScreen({
               </Text>
             </Pressable>
             <Pressable
-              accessibilityRole={canRetry ? 'button' : undefined}
-              accessibilityHint={canRetry ? 'Yeniden bağlanır' : undefined}
-              disabled={!canRetry}
+              accessibilityRole={canPressStatus ? 'button' : undefined}
+              accessibilityHint={
+                warning ? 'Ayrıntıyı gösterir' : canRetry ? 'Yeniden bağlanır' : undefined
+              }
+              disabled={!canPressStatus}
               hitSlop={{ top: 4, bottom: 12, left: 12, right: 12 }}
               onPress={handlePressStatus}
               style={({ pressed }) => [styles.status, pressed && styles.devicePressed]}
             >
-              <View style={[styles.statusDot, { backgroundColor: status.color }]} />
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor:
+                      showKeyFailed || warning ? colors.statusPending : status.color,
+                  },
+                ]}
+              />
               <Text
                 accessibilityLiveRegion="polite"
                 maxFontSizeMultiplier={MAX_FONT_SCALE}

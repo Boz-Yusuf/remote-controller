@@ -2,6 +2,7 @@ import {
   isTvSocketSupported,
   openTvSocket,
   type TvSocket,
+  type TvSocketCloseDetails,
   type TvSocketCloseReason,
 } from '../../../modules/tv-socket';
 import {
@@ -10,9 +11,22 @@ import {
   type DeviceCredentials,
 } from '../../storage/deviceCredentials';
 import type { SavedDevice } from '../../storage/savedDevice';
+import { errorLabel } from '../../utils/errorLabel';
 import { checkLocalIp } from '../../utils/localIp';
-import type { ConnectionError, ConnectionState, RemoteKey, TvAdapter } from '../TvAdapter';
-import { createKeyMessage, keyCodes, parseMessage, supportedKeys } from './messages';
+import {
+  KeySendError,
+  type ConnectionError,
+  type ConnectionState,
+  type RemoteKey,
+  type TvAdapter,
+} from '../TvAdapter';
+import {
+  createKeyMessage,
+  keyCodes,
+  parseMessage,
+  supportedKeys,
+  type SamsungMessage,
+} from './messages';
 
 const CONTROL_PORT = 8002;
 /** TV'nin izin penceresinde görünür. Değişirse TV yeniden izin ister. */
@@ -54,7 +68,7 @@ export class SamsungAdapter implements TvAdapter {
     const attempt = this.runAttempt(controller.signal)
       .catch((cause) => {
         if (controller.signal.aborted) return;
-        console.error('Samsung bağlantısı: beklenmeyen hata', errorName(cause));
+        console.error('Samsung bağlantısı: beklenmeyen hata', errorLabel(cause));
         this.setState({ status: 'error', reason: 'unknown' });
       })
       .finally(() => {
@@ -79,9 +93,9 @@ export class SamsungAdapter implements TvAdapter {
 
   async sendKey(key: RemoteKey): Promise<void> {
     const keyCode = keyCodes[key];
-    if (!keyCode) throw new Error(`Tuş henüz desteklenmiyor: ${key}`);
-    if (this.state.status !== 'connected' || !this.socket) throw new Error('TV bağlı değil');
-    if (!this.socket.send(createKeyMessage(keyCode))) throw new Error('Tuş gönderilemedi');
+    if (!keyCode) throw new KeySendError('UNSUPPORTED_KEY');
+    if (this.state.status !== 'connected' || !this.socket) throw new KeySendError('NOT_CONNECTED');
+    if (!this.socket.send(createKeyMessage(keyCode))) throw new KeySendError('NOT_SENT');
   }
 
   onStateChange(listener: (state: ConnectionState) => void): () => void {
@@ -101,7 +115,16 @@ export class SamsungAdapter implements TvAdapter {
     // Kendinden imzalı sertifika yalnızca yerel ağdaki cihaz için kabul edilir.
     if (checkLocalIp(this.device.ip) !== 'valid') throw new Error('Adres yerel ağda değil');
 
-    const saved = await loadCredentials(this.device.id);
+    let saved: DeviceCredentials | null;
+    try {
+      saved = await loadCredentials(this.device.id);
+    } catch (cause) {
+      if (signal.aborted) return;
+      // Kayıt burada silinmez: TV'nin yeniden tanınmasına kullanıcı karar verir.
+      console.error('Samsung bağlantısı: izin kaydı okunamadı', errorLabel(cause));
+      this.setState({ status: 'error', reason: 'credentials' });
+      return;
+    }
     if (signal.aborted) return;
 
     let result = await this.open(saved, signal);
@@ -123,7 +146,12 @@ export class SamsungAdapter implements TvAdapter {
         console.log(
           `Samsung bağlantısı hazır: ${Date.now() - startedAt} ms, soketin açılması ${result.openedAt - startedAt} ms`,
         );
-        await this.saveCredentials(saved, result.credentials);
+        if (!(await this.saveCredentials(saved, result.credentials))) {
+          // Kaydedilirken bağlantı kopmuş veya kapatılmış olabilir.
+          if (this.socket === result.socket) {
+            this.setState({ status: 'connected', warning: 'permissionNotSaved' });
+          }
+        }
         return;
       case 'error':
         console.warn('Samsung bağlantısı kurulamadı:', result.reason);
@@ -177,10 +205,13 @@ export class SamsungAdapter implements TvAdapter {
         },
 
         onMessage: (text) => {
-          // Hazır olduktan sonraki mesajlar bağlantıyı etkilemez, tuşlara cevap da beklenmez.
-          if (settled || !fingerprint) return;
-
           const message = parseMessage(text);
+          if (settled) {
+            this.handleConnectedMessage(socket, message);
+            return;
+          }
+          if (!fingerprint) return;
+
           switch (message.type) {
             case 'ready':
               settle({
@@ -202,17 +233,29 @@ export class SamsungAdapter implements TvAdapter {
           }
         },
 
-        onClose: (reason, cause) => {
-          console.warn('Samsung soketi kapandı:', reason, cause ?? '');
+        onClose: (reason, details) => {
+          console.warn('Samsung soketi kapandı:', reason, describeClose(details));
+          // Kapanma token'ın geçersiz olduğunu göstermez: TV o durumda izin penceresini açıyor.
           if (settled) this.handleConnectionLost(socket);
-          else if (reason === 'closed' && token && !awaitingApproval) {
-            settle({ status: 'tokenRejected' });
-          } else fail(connectionErrors[reason]);
+          else fail(connectionErrors[reason]);
         },
       });
 
       signal.addEventListener('abort', cancel);
     });
+  }
+
+  /** Bağlantı hazır olduktan sonra gelen mesaj. Tuşlara cevap beklenmez. */
+  private handleConnectedMessage(socket: TvSocket, message: SamsungMessage) {
+    if (this.socket !== socket) return;
+    if (message.type !== 'denied') {
+      console.log('Samsung mesajı:', message.event);
+      return;
+    }
+    console.warn('Samsung bağlantısı: TV izni geri aldı');
+    this.socket = null;
+    socket.close();
+    this.setState({ status: 'error', reason: 'denied' });
   }
 
   private handleConnectionLost(socket: TvSocket) {
@@ -221,13 +264,20 @@ export class SamsungAdapter implements TvAdapter {
     this.setState({ status: 'disconnected' });
   }
 
-  private async saveCredentials(saved: DeviceCredentials | null, next: DeviceCredentials) {
-    if (saved?.token === next.token && saved.fingerprint === next.fingerprint) return;
+  /** Kaydedilemezse false döner. Bağlantı yine kullanılabilir, sonraki açılışta yeniden izin istenir. */
+  private async saveCredentials(
+    saved: DeviceCredentials | null,
+    { fingerprint, token: newToken }: DeviceCredentials,
+  ): Promise<boolean> {
+    // TV yeni token göndermediyse eldeki silinmez.
+    const token = newToken ?? saved?.token ?? null;
+    if (saved?.token === token && saved.fingerprint === fingerprint) return true;
     try {
-      await storeCredentials(this.device.id, next);
+      await storeCredentials(this.device.id, { fingerprint, token });
+      return true;
     } catch (cause) {
-      // Bağlantı kullanılabilir, yalnızca sonraki açılışta yeniden izin istenir.
-      console.error('İzin kaydedilemedi:', errorName(cause));
+      console.error('İzin kaydedilemedi:', errorLabel(cause));
+      return false;
     }
   }
 
@@ -251,7 +301,8 @@ function channelUrl(ip: string, token: string | null): string {
   return token ? `${url}&token=${encodeURIComponent(token)}` : url;
 }
 
-/** Hata metni adres veya token içerebilir, bu yüzden yalnızca adı loglanır. */
-function errorName(cause: unknown): string {
-  return cause instanceof Error ? cause.name : typeof cause;
+function describeClose({ cause, closeCode, httpStatus }: TvSocketCloseDetails): string {
+  return [cause, closeCode && `kod ${closeCode}`, httpStatus && `HTTP ${httpStatus}`]
+    .filter(Boolean)
+    .join(', ');
 }

@@ -7,10 +7,20 @@ export type TvSocketCloseReason =
   | 'certificate'   // sertifika beklenen parmak iziyle uyuşmadı
   | 'unknown';
 
+/** Kapanmanın ayrıntısı. Adres veya token içermez, loglanabilir. */
+export type TvSocketCloseDetails = {
+  /** Hata sınıfının adı. */
+  cause: string | null;
+  /** TV'nin gönderdiği WebSocket kapatma kodu. */
+  closeCode: number | null;
+  /** TV WebSocket'e geçmeyi kabul etmediyse HTTP durum kodu. */
+  httpStatus: number | null;
+};
+
 type TvSocketEvents = {
   onOpen(event: { id: number; fingerprint: string }): void;
   onMessage(event: { id: number; text: string }): void;
-  onClose(event: { id: number; reason: TvSocketCloseReason; cause: string | null }): void;
+  onClose(event: { id: number; reason: TvSocketCloseReason } & TvSocketCloseDetails): void;
 };
 
 declare class TvSocketModule extends NativeModule<TvSocketEvents> {
@@ -31,8 +41,8 @@ export type TvSocketOptions = {
   fingerprint: string | null;
   onOpen: (fingerprint: string) => void;
   onMessage: (text: string) => void;
-  /** En fazla bir kez çağrılır. `cause` yalnızca hata sınıfının adıdır, loglanabilir. */
-  onClose: (reason: TvSocketCloseReason, cause: string | null) => void;
+  /** En fazla bir kez çağrılır. */
+  onClose: (reason: TvSocketCloseReason, details: TvSocketCloseDetails) => void;
 };
 
 export type TvSocket = {
@@ -59,7 +69,7 @@ export function openTvSocket(options: TvSocketOptions): TvSocket {
     native.addListener('onClose', (event) => {
       if (event.id !== id) return;
       unsubscribe();
-      options.onClose(event.reason, event.cause);
+      options.onClose(event.reason, event);
     }),
   ];
 

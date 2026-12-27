@@ -23,12 +23,16 @@ export function createKeyMessage(keyCode: string): string {
   });
 }
 
-export type SamsungMessage =
+/** `event` loglanabilir, mesajın kendisi token içerebildiği için loglanmaz. */
+export type SamsungMessage = { event: string } & (
   | { type: 'ready'; token: string | null }
   | { type: 'denied' }
   | { type: 'timeout' }
-  /** Bağlantıyı etkilemeyen mesaj. `event` loglanabilir, mesajın kendisi loglanmaz. */
-  | { type: 'other'; event: string };
+  /** Bağlantıyı etkilemeyen mesaj. */
+  | { type: 'other' }
+);
+
+const SAFE_EVENT_NAME = /^[\w.-]{1,64}$/;
 
 export function parseMessage(text: string): SamsungMessage {
   let message: { event?: unknown; data?: { token?: unknown } | null } | null;
@@ -38,17 +42,22 @@ export function parseMessage(text: string): SamsungMessage {
     return { type: 'other', event: '(JSON değil)' };
   }
 
-  const event = message?.event;
+  const event = readEventName(message?.event);
   switch (event) {
     case 'ms.channel.connect':
-      return { type: 'ready', token: readToken(message?.data?.token) };
+      return { type: 'ready', event, token: readToken(message?.data?.token) };
     case 'ms.channel.unauthorized':
-      return { type: 'denied' };
+      return { type: 'denied', event };
     case 'ms.channel.timeOut':
-      return { type: 'timeout' };
+      return { type: 'timeout', event };
     default:
-      return { type: 'other', event: typeof event === 'string' ? event : '(adsız)' };
+      return { type: 'other', event };
   }
+}
+
+function readEventName(value: unknown): string {
+  if (typeof value !== 'string') return '(adsız)';
+  return SAFE_EVENT_NAME.test(value) ? value : '(geçersiz ad)';
 }
 
 function readToken(value: unknown): string | null {
